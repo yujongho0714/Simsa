@@ -246,13 +246,11 @@
   .gk-q-h b{font-size:17px;} .gk-q-h span{font-size:12px;color:var(--sub);}
   .gk-q input{width:100%;box-sizing:border-box;}
   .hof-ctl{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px;} .hof-ctl label{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--sub);flex:1;min-width:150px;}
-  .hof-styles{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;}
-  .hof-sty{display:flex;align-items:center;gap:8px;border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:10px;padding:7px 11px;font-weight:800;font-size:13px;cursor:pointer;}
-  .hof-sty i{width:26px;height:18px;border-radius:4px;border:1px solid rgba(255,255,255,.3);}
-  .hof-sty.on{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent) inset;}
-  .hof-prev{position:relative;border-radius:10px;overflow:hidden;border:1px solid var(--line);background:#000;aspect-ratio:3508/2480;}
-  .hof-prev img{width:100%;height:100%;display:block;object-fit:contain;}
-  #hof-wait{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;background:rgba(0,0,0,.5);}
+  .hof-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;}
+  .hof-card{border:2px solid var(--line);border-radius:10px;overflow:hidden;cursor:pointer;opacity:.45;transition:opacity .15s;}
+  .hof-card.on{border-color:var(--accent);opacity:1;}
+  .hof-thumb{background:#fff;aspect-ratio:3508/2480;} .hof-thumb img{width:100%;height:100%;display:block;}
+  .hof-cap{padding:5px 8px;font-size:12.5px;color:var(--sub);} .hof-cap b{color:var(--ink);}
   .pe-modal-foot .btn{ flex:1; min-width:0; white-space:nowrap; padding-left:6px; padding-right:6px; }
   .pe-res-month{ font-size:14px; font-weight:800; color:var(--accent); margin:6px 0 6px; }
   .pe-res-month span{ color:var(--sub); font-weight:700; font-size:12px; margin-left:4px; }
@@ -2753,18 +2751,19 @@ function gkComplete(){
   hofOpen(month);
 }
 
-/* ---------- 🏆 명예의 전당 ---------- */
+/* ---------- 🏆 명예의 전당 (한 사람당 A4 가로 한 장: 월계관 + 왕관 + 품 + 이름 + 날짜) ---------- */
 let hofLastResult = null, hofState = null;
-const HOF_STYLES = {
-  gold:  { name:'골드 클래식', bg:'#0b1430', bg2:'#1b2a5a', frame:'#d4a72c', title:'#f5c518', ink:'#ffffff', sub:'#c9d3ee', card:'rgba(255,255,255,0.07)', cardLine:'rgba(245,197,24,0.55)' },
-  flag:  { name:'태극 레드블루', bg:'#ffffff', bg2:'#f3f6fb', frame:'#1d3f8f', title:'#c8102e', ink:'#111827', sub:'#374151', card:'#ffffff', cardLine:'#1d3f8f', bands:true },
-  plain: { name:'잉크 절약 (흰 바탕)', bg:'#ffffff', bg2:'#ffffff', frame:'#111827', title:'#111827', ink:'#111827', sub:'#4b5563', card:'#ffffff', cardLine:'#9ca3af' },
-};
+const HOF_TPL_URL = 'hof_template.jpg';
+let hofTplP = null;
+function hofTpl(){
+  if(!hofTplP) hofTplP = new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => { hofTplP = null; rej(new Error('tpl')); }; i.src = HOF_TPL_URL; });
+  return hofTplP;
+}
 function hofPeople(month){
   const rec = peHistory.find(h => h.month === month); if(!rec) return [];
   return rec.changes.filter(c => c.kind === 'guk').map(c => {
-    const after = peNormBelt(c.after), before = peNormBelt(c.before), p = peRoster.find(r => r.name === c.name);
-    return { name:c.name, grade:(p && p.grade) || '', before, after, poom: after.type === 'poom' ? after.poom : 0 };
+    const after = peNormBelt(c.after), p = peRoster.find(r => r.name === c.name);
+    return { name:c.name, grade:(p && p.grade) || '', poom: after.type === 'poom' ? after.poom : 0 };
   }).filter(x => x.poom > 0).sort((a, b) => a.poom - b.poom || a.name.localeCompare(b.name, 'ko'));
 }
 function hofFromHistory(){
@@ -2777,132 +2776,99 @@ function hofOpen(month){
   const people = hofPeople(month);
   if(!people.length){ showToast('이 달 국기원심사 합격 기록이 없어요.'); return; }
   const rec = peHistory.find(h => h.month === month);
-  let style = 'gold'; try{ style = localStorage.getItem(HOF_STYLE_KEY) || 'gold'; }catch(e){}
-  let dojo = '용인대 정도 태권도 2관'; try{ dojo = localStorage.getItem(HOF_DOJO_KEY) || dojo; }catch(e){}
-  hofState = { month, people, date:(rec && rec.hofDate) || gkDateOf(month) || `${month}-01`, style:HOF_STYLES[style] ? style : 'gold', dojo, url:'' };
+  hofState = { month, people, date:(rec && rec.hofDate) || gkDateOf(month) || `${month}-01`, pick:new Set(people.map((_, i) => i)), urls:[] };
   peOpenModal(`🏆 명예의 전당 — ${peMonthLabel(month)} 국기원심사`, `
     <div class="hof-ctl">
-      <label>심사 날짜 <input type="date" id="hof-date" value="${hofState.date}" onchange="hofSet('date', this.value)"></label>
-      <label>도장 이름 <input type="text" id="hof-dojo" value="${escapeHtml(dojo)}" onchange="hofSet('dojo', this.value)"></label>
+      <label>심사 날짜 (카드에 들어가는 날짜) <input type="date" id="hof-date" value="${hofState.date}" onchange="hofSetDate(this.value)"></label>
     </div>
-    <div class="hof-styles">${Object.keys(HOF_STYLES).map(k => `<button class="hof-sty ${k === hofState.style ? 'on' : ''}" data-k="${k}" onclick="hofSet('style','${k}')"><i style="background:linear-gradient(135deg,${HOF_STYLES[k].bg} 0 55%,${HOF_STYLES[k].title} 55% 70%,${HOF_STYLES[k].frame} 70%)"></i>${HOF_STYLES[k].name}</button>`).join('')}</div>
-    <div class="hof-prev"><img id="hof-img" alt="명예의 전당 미리보기"><div id="hof-wait">만드는 중…</div></div>
-    <div class="sub" style="margin-top:6px;">합격 ${people.length}명 · ${[...new Set(people.map(p => p.poom))].map(p => `${p}품 ${people.filter(x => x.poom === p).length}명`).join(' · ')} — A4 가로 크기 JPG예요.</div>`,
-    `<button class="btn ok small" onclick="hofSave()">💾 JPG 저장</button>
-     <button class="btn small" onclick="hofPrint()">🖨 인쇄 (가로)</button>
+    <div class="sub" style="margin-bottom:8px;">합격 ${people.length}명 · 한 사람당 A4 가로 한 장이에요. 카드를 누르면 인쇄·저장에서 빼고 넣을 수 있어요.</div>
+    <div class="hof-grid" id="hof-grid">${people.map((p, i) => `<div class="hof-card on" data-i="${i}" onclick="hofPick(${i})"><div class="hof-thumb"><img id="hof-img-${i}" alt="${escapeHtml(p.name)}"></div><div class="hof-cap"><b>${escapeHtml(p.name)}</b> ${p.poom}품</div></div>`).join('')}</div>
+    <div id="hof-wait" class="sub" style="margin-top:8px;">만드는 중…</div>`,
+    `<button class="btn ok small" onclick="hofSaveZip()">💾 JPG 모두 저장 (ZIP)</button>
+     <button class="btn small" onclick="hofPrint()">🖨 인쇄 (가로 · 고른 사람)</button>
      ${hofLastResult && hofLastResult[1][0].month === month ? '<button class="btn ghost small" onclick="peShowResultPopup(...hofLastResult)">📋 승급 결과</button>' : ''}
      <button class="btn ghost small" onclick="peCloseModal()">닫기</button>`);
   hofRedraw();
 }
-function hofSet(k, v){
+function hofPick(i){
   if(!hofState) return;
-  if(k === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(v)) return;
-  hofState[k] = k === 'dojo' ? (v.trim() || '용인대 정도 태권도 2관') : v;
-  if(k === 'date'){ const rec = peHistory.find(h => h.month === hofState.month); if(rec){ rec.hofDate = v; peHistSave(); } }
-  if(k === 'dojo') try{ localStorage.setItem(HOF_DOJO_KEY, hofState.dojo); }catch(e){}
-  if(k === 'style'){ try{ localStorage.setItem(HOF_STYLE_KEY, v); }catch(e){} document.querySelectorAll('.hof-sty').forEach(b => b.classList.toggle('on', b.dataset.k === v)); }
+  hofState.pick.has(i) ? hofState.pick.delete(i) : hofState.pick.add(i);
+  const el = document.querySelector(`.hof-card[data-i="${i}"]`); if(el) el.classList.toggle('on', hofState.pick.has(i));
+}
+function hofSetDate(v){
+  if(!hofState || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return;
+  hofState.date = v;
+  const rec = peHistory.find(h => h.month === hofState.month); if(rec){ rec.hofDate = v; peHistSave(); }
   hofRedraw();
 }
 let hofFontP = null;
 function hofFont(){
   if(!hofFontP){
-    if(!document.getElementById('hof-font')){ const l = document.createElement('link'); l.id = 'hof-font'; l.rel = 'stylesheet'; l.href = 'https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@500;700;900&display=swap'; document.head.appendChild(l); }
-    hofFontP = Promise.race([Promise.all(['900 100px "Noto Sans KR"', '700 100px "Noto Sans KR"', '500 100px "Noto Sans KR"'].map(f => document.fonts.load(f, '명예의전당가나다'))), new Promise(r => setTimeout(r, 3500))]).catch(() => {});
+    if(!document.getElementById('hof-font')){ const l = document.createElement('link'); l.id = 'hof-font'; l.rel = 'stylesheet'; l.href = 'https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@900&display=swap'; document.head.appendChild(l); }
+    hofFontP = Promise.race([document.fonts.load('900 100px "Noto Sans KR"', '품명예가나다0123456789'), new Promise(r => setTimeout(r, 3500))]).catch(() => {});
   }
   return hofFontP;
 }
 async function hofRedraw(){
   const s = hofState; if(!s) return;
-  const w = document.getElementById('hof-wait'); if(w) w.style.display = 'block';
-  await hofFont();
-  const c = hofDraw(s.people, s.date, HOF_STYLES[s.style], s.dojo);
-  s.url = c.toDataURL('image/jpeg', 0.92);
-  const img = document.getElementById('hof-img'); if(img) img.src = s.url;
+  const w = document.getElementById('hof-wait'); if(w){ w.style.display = 'block'; w.textContent = '만드는 중…'; }
+  let tpl = null;
+  try{ await hofFont(); tpl = await hofTpl(); }catch(e){}
+  if(!tpl){ if(w) w.textContent = '그림 틀(hof_template.jpg)을 못 불러왔어요. 인터넷 연결을 확인해 주세요.'; return; }
+  s.urls = s.people.map((p, i) => {
+    const url = hofDraw(tpl, p, s.date).toDataURL('image/jpeg', 0.9);
+    const img = document.getElementById('hof-img-' + i); if(img) img.src = url;
+    return url;
+  });
   if(w) w.style.display = 'none';
 }
-function hofRR(g, x, y, w, h, r){ g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
-function hofFit(g, text, font, size, maxW){ let s = size; g.font = font.replace('{s}', s); while(s > 20 && g.measureText(text).width > maxW){ s -= 4; g.font = font.replace('{s}', s); } return s; }
-function hofDraw(people, date, S, dojo){
-  const W = 3508, H = 2480, F = '"Noto Sans KR","Malgun Gothic","Apple SD Gothic Neo",sans-serif';
-  const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d');
-  // 바탕
-  const bg = g.createRadialGradient(W / 2, H * 0.32, 200, W / 2, H / 2, W * 0.75); bg.addColorStop(0, S.bg2); bg.addColorStop(1, S.bg);
-  g.fillStyle = bg; g.fillRect(0, 0, W, H);
-  if(S.bands){ g.fillStyle = '#c8102e'; g.fillRect(0, 0, W, 46); g.fillStyle = '#1d3f8f'; g.fillRect(0, H - 46, W, 46); }
-  if(S === HOF_STYLES.gold){ // 은은한 빛줄기
-    g.save(); g.globalAlpha = 0.06; g.fillStyle = '#f5c518'; g.translate(W / 2, -200);
-    for(let i = 0; i < 18; i++){ g.rotate(Math.PI / 18); g.beginPath(); g.moveTo(0, 0); g.lineTo(-60, H * 1.4); g.lineTo(60, H * 1.4); g.fill(); }
-    g.restore();
-  }
-  // 테두리 (이중선)
-  g.strokeStyle = S.frame; g.lineWidth = 16; hofRR(g, 70, 70, W - 140, H - 140, 40); g.stroke();
-  g.lineWidth = 5; hofRR(g, 112, 112, W - 224, H - 224, 28); g.stroke();
-  // 제목
-  g.textAlign = 'center'; g.textBaseline = 'alphabetic';
-  g.fillStyle = S.sub; g.font = `700 70px ${F}`; g.fillText('HALL OF FAME', W / 2, 300);
-  g.fillStyle = S.title; g.font = `900 230px ${F}`; g.fillText('명예의 전당', W / 2, 530);
-  g.fillStyle = S.ink; g.font = `700 82px ${F}`; g.fillText(`국기원 승품 심사 합격 · ${gkDayLabel(date)}`, W / 2, 665);
-  g.strokeStyle = S.frame; g.lineWidth = 4; g.beginPath(); g.moveTo(W / 2 - 700, 720); g.lineTo(W / 2 + 700, 720); g.stroke();
-  // 품별 묶음 배치
-  const groups = []; people.forEach(p => { let gr = groups.find(x => x.poom === p.poom); if(!gr) groups.push(gr = { poom:p.poom, list:[] }); gr.list.push(p); });
-  const X0 = 230, X1 = W - 230, Y0 = 790, Y1 = H - 400, HEADW = 400, GAP = 26, GGAP = 34;
-  let best = null;
-  for(let cols = 2; cols <= 9; cols++){
-    const cw = (X1 - X0 - HEADW - GAP * (cols - 1)) / cols;
-    const rows = groups.reduce((a, gr) => a + Math.ceil(gr.list.length / cols), 0);
-    const ch = Math.min(250, (Y1 - Y0 - GGAP * (groups.length - 1) - GAP * (rows - groups.length)) / rows);
-    const score = Math.min(ch * 2.4, cw);
-    if(ch > 70 && (!best || score > best.score)) best = { cols, cw, ch, score };
-  }
-  if(!best){ const cols = 10; best = { cols, cw:(X1 - X0 - HEADW - GAP * (cols - 1)) / cols, ch:70 }; }
-  const used = groups.reduce((a, gr) => a + Math.ceil(gr.list.length / best.cols) * (best.ch + GAP) - GAP, 0) + GGAP * (groups.length - 1);
-  let y = Y0 + Math.max(0, (Y1 - Y0 - used) / 2);
-  const oneRowW = n => n * best.cw + (n - 1) * GAP;
-  groups.forEach(gr => {
-    const rows = Math.ceil(gr.list.length / best.cols), gh = rows * (best.ch + GAP) - GAP;
-    // 품 머리표: 품띠(빨강+검정) 또는 검은띠
-    const hx = X0, hy = y, hh = Math.min(gh, Math.max(best.ch, 200));
-    hofRR(g, hx, hy, HEADW - 40, hh, 30); g.fillStyle = gr.poom >= 3 ? '#111111' : '#111111'; g.fill();
-    if(gr.poom <= 2){ g.save(); hofRR(g, hx, hy, HEADW - 40, hh, 30); g.clip(); g.fillStyle = '#c8102e'; g.fillRect(hx, hy, HEADW - 40, hh / 2); g.restore(); }
-    g.strokeStyle = S.frame; g.lineWidth = 6; hofRR(g, hx, hy, HEADW - 40, hh, 30); g.stroke();
-    g.fillStyle = '#ffffff'; g.textAlign = 'center';
-    g.font = `900 ${Math.min(130, hh * 0.5)}px ${F}`; g.fillText(`${gr.poom}품`, hx + (HEADW - 40) / 2, hy + hh / 2 + Math.min(130, hh * 0.5) * 0.18);
-    g.font = `700 ${Math.min(46, hh * 0.18)}px ${F}`; g.fillText(`${gr.list.length}명 합격`, hx + (HEADW - 40) / 2, hy + hh / 2 + Math.min(130, hh * 0.5) * 0.18 + Math.min(62, hh * 0.24));
-    // 이름 카드 (한 줄이 덜 차면 가운데로)
-    gr.list.forEach((p, i) => {
-      const r = Math.floor(i / best.cols), k = i % best.cols, inRow = Math.min(best.cols, gr.list.length - r * best.cols);
-      const rowW = oneRowW(inRow), x0 = X0 + HEADW + (X1 - X0 - HEADW - rowW) / 2;
-      const x = x0 + k * (best.cw + GAP), cy = y + r * (best.ch + GAP);
-      hofRR(g, x, cy, best.cw, best.ch, 22); g.fillStyle = S.card; g.fill(); g.strokeStyle = S.cardLine; g.lineWidth = 4; g.stroke();
-      g.fillStyle = S.ink; g.textAlign = 'center';
-      const ns = hofFit(g, p.name, `900 {s}px ${F}`, Math.min(best.ch * 0.44, 120), best.cw - 40);
-      const sub = p.grade ? `${p.grade}` : '';
-      g.font = `900 ${ns}px ${F}`; g.fillText(p.name, x + best.cw / 2, cy + best.ch * (sub ? 0.52 : 0.62));
-      if(sub){ g.fillStyle = S.sub; g.font = `500 ${Math.max(22, Math.min(best.ch * 0.18, 48))}px ${F}`; g.fillText(sub, x + best.cw / 2, cy + best.ch * 0.82); }
-    });
-    y += gh + GGAP;
-  });
-  // 아래 문구
-  g.textAlign = 'center';
-  g.fillStyle = S.title; g.font = `900 92px ${F}`; g.fillText('축하합니다! 끝까지 해낸 여러분이 자랑스러워요', W / 2, H - 250);
-  g.fillStyle = S.ink; hofFit(g, dojo, `800 {s}px ${F}`, 76, W - 600); g.fillText(dojo, W / 2, H - 155);
+function hofText(g, text, cx, cy, size, maxW, color){
+  const F = '"Noto Sans KR","Malgun Gothic","Apple SD Gothic Neo",sans-serif';
+  let s = size; g.font = `900 ${s}px ${F}`;
+  while(s > 60 && g.measureText(text).width > maxW){ s -= 8; g.font = `900 ${s}px ${F}`; }
+  const m = g.measureText(text);
+  const asc = m.actualBoundingBoxAscent || s * 0.72, desc = m.actualBoundingBoxDescent || 0;
+  g.fillStyle = color; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+  g.fillText(text, cx, cy + (asc - desc) / 2);
+}
+// 관장님이 쓰던 명예의 전당과 같은 배치 (A4 가로 3508×2480)
+function hofDraw(tpl, p, date){
+  const W = 3508, H = 2480, c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.drawImage(tpl, 0, 0, W, H);
+  hofText(g, `${p.poom}품`, W / 2, 662, 400, 640, '#000000');
+  hofText(g, p.name, W / 2, 1837, 290, 1900, '#231f20');
+  hofText(g, date.replace(/-/g, '.'), W / 2, 2222, 340, 1480, '#231f20');
   return c;
 }
-function hofFileName(){ return `hall_of_fame_${(hofState && hofState.date || gkToday()).replace(/-/g, '')}.jpg`; }
-function hofSave(){
-  if(!hofState || !hofState.url){ showToast('아직 만드는 중이에요.'); return; }
-  const a = document.createElement('a'); a.href = hofState.url; a.download = hofFileName(); document.body.appendChild(a); a.click(); a.remove();
-  showToast('JPG로 저장했어요 (' + hofFileName() + ')');
+function hofPickedIdx(){ return hofState ? [...hofState.pick].sort((a, b) => a - b) : []; }
+async function hofSaveZip(){
+  const s = hofState; if(!s || !s.urls.length){ showToast('아직 만드는 중이에요.'); return; }
+  const idx = hofPickedIdx(); if(!idx.length){ showToast('저장할 사람을 골라주세요.'); return; }
+  const d8 = s.date.replace(/-/g, '');
+  if(idx.length === 1){ const a = document.createElement('a'); a.href = s.urls[idx[0]]; a.download = `hall_of_fame_${d8}_01_${s.people[idx[0]].poom}poom.jpg`; document.body.appendChild(a); a.click(); a.remove(); return; }
+  if(!window.JSZip){
+    try{ await new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js'; sc.onload = res; sc.onerror = rej; document.head.appendChild(sc); }); }
+    catch(e){ showToast('ZIP 도구를 못 불러왔어요. 카드를 한 장씩 저장해 주세요.'); return; }
+  }
+  const zip = new JSZip(), dir = zip.folder(`hall_of_fame_${d8}`), list = [];
+  idx.forEach((i, k) => { const n = `${String(k + 1).padStart(2, '0')}_${s.people[i].poom}poom.jpg`; dir.file(n, s.urls[i].split(',')[1], { base64:true }); list.push(`${n}\t${s.people[i].name}\t${s.people[i].poom}품`); });
+  dir.file('names.txt', '﻿' + list.join('\r\n'));
+  const blob = await zip.generateAsync({ type:'blob' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `hall_of_fame_${d8}.zip`; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  showToast(`${idx.length}장을 ZIP으로 저장했어요`);
 }
 function hofPrint(){
-  if(!hofState || !hofState.url){ showToast('아직 만드는 중이에요.'); return; }
+  const s = hofState; if(!s || !s.urls.length){ showToast('아직 만드는 중이에요.'); return; }
+  const idx = hofPickedIdx(); if(!idx.length){ showToast('인쇄할 사람을 골라주세요.'); return; }
   const f = document.createElement('iframe'); f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
   document.body.appendChild(f);
   const d = f.contentDocument;
-  d.open(); d.write(`<!doctype html><html><head><meta charset="utf-8"><title>명예의 전당</title><style>@page{size:A4 landscape;margin:0}html,body{margin:0;padding:0;height:100%;background:#fff}img{display:block;width:100vw;height:100vh;object-fit:contain}</style></head><body><img src="${hofState.url}"></body></html>`); d.close();
-  const img = d.querySelector('img');
-  const go = () => setTimeout(() => { try{ f.contentWindow.focus(); f.contentWindow.print(); }catch(e){ showToast('인쇄 창을 못 열었어요. JPG 저장 후 인쇄해 주세요.'); } setTimeout(() => f.remove(), 60000); }, 150);
-  if(img.complete) go(); else img.onload = go;
+  d.open(); d.write(`<!doctype html><html><head><meta charset="utf-8"><title>명예의 전당</title><style>@page{size:A4 landscape;margin:0}html,body{margin:0;padding:0;background:#fff}.pg{width:297mm;height:209mm;page-break-after:always;break-after:page;display:flex;align-items:center;justify-content:center;overflow:hidden}.pg:last-child{page-break-after:auto;break-after:auto}img{width:100%;height:100%;object-fit:contain;display:block}</style></head><body>${idx.map(i => `<div class="pg"><img src="${s.urls[i]}"></div>`).join('')}</body></html>`); d.close();
+  const imgs = [...d.images];
+  const go = () => setTimeout(() => { try{ f.contentWindow.focus(); f.contentWindow.print(); }catch(e){ showToast('인쇄 창을 못 열었어요. ZIP으로 저장한 뒤 인쇄해 주세요.'); } setTimeout(() => f.remove(), 60000); }, 200);
+  Promise.all(imgs.map(im => im.complete ? 1 : new Promise(r => { im.onload = im.onerror = r; }))).then(go);
 }
 
 /* 잘못 올린 승급 한 명만 취소 (승급 현황 팝업의 "취소" 버튼) */
