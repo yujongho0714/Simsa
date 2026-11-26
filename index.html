@@ -4777,5 +4777,6 @@ async function atLogin(){
 // 이 기기에서 전에 로그인했으면 저절로 다시 연결
 (function(){ const cfg = atGet(AT_CFG_KEY, null); if(cfg) atConnect(cfg).catch(e => atStatus('⚠ ' + (e.message || e))); else atStatus('아직 연결 안 됨 — [연결하기]를 눌러 주세요'); })();
 </script>
+<script src="https://yujongho0714.github.io/allinone/back-guard.js" defer></script>
 </body>
 </html>
