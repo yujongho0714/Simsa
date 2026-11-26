@@ -1633,6 +1633,14 @@ window.__host = {
       <button class="btn" style="flex:1;background:#3ddc84;" onclick="bcShareResult()">📤 카카오톡 공유</button>
       <button class="btn blue" style="flex:1;" onclick="bcCopyResult()">📋 복사</button>
     </div>
+    <div class="card" style="margin-top:14px;">
+      <div class="row-inline" style="align-items:center;">
+        <div style="flex:1;"><b style="font-size:15px;">🥋 전체 원생 현재 띠</b><div class="sub" style="margin:2px 0 0;">지금 누가 무슨 띠인지 띠별로 모아 봐요 (통합관리 명단 기준)</div></div>
+        <button class="btn small ok" onclick="bcAllExcel()">📊 현재 띠 엑셀</button>
+      </div>
+      <input type="search" id="bc-all-q" placeholder="🔍 이름 찾기" oninput="bcAllRender()" style="margin-top:10px;">
+      <div id="bc-all"></div>
+    </div>
   </div>
 
   <!-- ===================== 국기원 급수 탭 ===================== -->
@@ -1711,6 +1719,14 @@ const BELTS_COLOR = ["흰띠","흰노띠","노랑띠","노초띠","초록띠","�
 /* ===================================================================
    탭 전환
 =================================================================== */
+// 올인원 바로가기: 주소 끝 #exam · #promo · #guk · #student · #belt · #geup → 그 탭으로
+function tabFromHash(){
+  const t = (location.hash || '').slice(1); if(!t || !document.getElementById('panel-' + t)) return;
+  switchTab(t);
+  try{ ({ guk: () => gkRender(), belt: () => bcRender(), student: () => stRender() })[t]?.(); }catch(e){}
+}
+window.addEventListener('hashchange', tabFromHash);
+window.addEventListener('load', () => setTimeout(tabFromHash, 300));
 function switchTab(tab){
   if(tab === 'exam' && typeof examSyncFromHost === 'function'){ try{ examSyncFromHost(); }catch(e){} }
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
@@ -4086,7 +4102,34 @@ let bcSelections = bcLoad();
 
 function bcSetMonth(v){ bcMonth = v || ''; bcRender(); }
 function bcMonthNow(){ return bcMonth || document.getElementById('pr-examMonth').value || ''; }
+/* 전체 원생 현재 띠 (띠별 묶음) */
+function bcAllGroups(){
+  const groups = new Map();
+  peRoster.forEach(r => {
+    const b = r.current, key = !b || b.type === 'invalid' ? '띠 미입력' : b.type === 'color' ? b.value : `${b.poom}품`;
+    const order = !b || b.type === 'invalid' ? 999 : b.type === 'color' ? b.idx : 100 + b.poom;
+    if(!groups.has(key)) groups.set(key, { key, order, items: [] });
+    groups.get(key).items.push(r);
+  });
+  return [...groups.values()].sort((a, b) => a.order - b.order).map(g => ({ ...g, items: g.items.slice().sort((a, b) => (a.current && a.current.type === 'poom' ? a.current.geup - b.current.geup : 0) || a.name.localeCompare(b.name, 'ko')) }));
+}
+function bcAllRender(){
+  const el = document.getElementById('bc-all'); if(!el) return;
+  const q = (document.getElementById('bc-all-q') || {}).value || '';
+  const gs = bcAllGroups().map(g => ({ ...g, items: g.items.filter(r => !q || r.name.includes(q.trim())) })).filter(g => g.items.length);
+  el.innerHTML = gs.map(g => { const css = beltCategoryCss(g.key === '띠 미입력' ? '' : g.key);
+    return `<div style="margin-top:12px;"><div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;"><span style="background:${css.bg || 'transparent'};color:${css.fg || 'var(--ink)'};padding:4px 12px;border-radius:999px;font-weight:800;font-size:13px;border:1px solid var(--line);">${escapeHtml(g.key)}</span><b>${g.items.length}명</b></div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;">${g.items.map(r => `<span style="border:1px solid var(--line);border-radius:8px;padding:4px 9px;font-size:13px;"><b>${escapeHtml(r.name)}</b>${r.current && r.current.type === 'poom' ? ` <span style="color:var(--accent);font-weight:800;">${r.current.geup}급</span>` : ''}${r.grade ? ` <span style="color:var(--sub);font-size:11.5px;">${escapeHtml(r.grade)}</span>` : ''}</span>`).join('')}</div></div>`; }).join('') || '<div class="empty-state">원생이 없어요.</div>';
+}
+function bcAllExcel(){
+  const gs = bcAllGroups(); if(!gs.length){ showToast('원생이 없어요.'); return; }
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([].concat(...gs.map(g => g.items.map(r => ({ '이름': r.name, '학년': r.grade || '', '현재 띠': r.current && r.current.type !== 'invalid' ? peFormatBelt(r.current) : '', '띠 묶음': g.key }))))), '현재 띠');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['띠', '인원', '이름']].concat(gs.map(g => [g.key, g.items.length, g.items.map(r => r.name).join(' ')]))), '띠별 인원');
+  XLSX.writeFile(wb, `current_belts_${todayStr()}.xlsx`);
+}
 function bcRender(){
+  try{ bcAllRender(); }catch(e){}
   const listEl = document.getElementById('bc-list');
   if(!listEl) return;
   const month = bcMonthNow();
