@@ -4713,6 +4713,8 @@ async function atSync(){
       if(!s) continue;
       // 퇴관: 퇴관한 달까지는 명단에 남고 (미납 · 띠 확인), 다음 달부터 빠짐
       if((s.status || 'ACTIVE') === 'LEFT'){ if(!s.leftMonth || s.leftMonth < atMonth()) removed.push(r); continue; }
+      // 관장 · 사범은 수련생이 아니라 심사 명단에서 빠짐
+      if(s.staff === true || /^(관장|부관장|사범|코치)$/.test(String(s.grade || '').trim())){ removed.push(r); continue; }
       const base = r.sync || {}; const upd = {};
       // 이름
       const sn = String(s.name || '').trim(), rn = String(r.name || '').trim();
@@ -4741,7 +4743,7 @@ async function atSync(){
     }
     // 출결에서 새로 넣은 원생 → 통합관리에 추가
     const linked = new Set(peRoster.map(r => r.sid).filter(Boolean));
-    AT.students.filter(s => (s.status || 'ACTIVE') !== 'LEFT' && !linked.has(s.id) && !skip.has(s.id) && String(s.name || '').trim())
+    AT.students.filter(s => (s.status || 'ACTIVE') !== 'LEFT' && !(s.staff === true || /^(관장|부관장|사범|코치)$/.test(String(s.grade || '').trim())) && !linked.has(s.id) && !skip.has(s.id) && String(s.name || '').trim())
       .forEach(s => { peRoster.push(atNewPe(s)); pulled++; });
     if(writes) await batch.commit();
     if(pulled || writes){ atSaving = true; peSave(); atSaving = false; try{ peRender(); }catch(e){} }
