@@ -4598,6 +4598,7 @@ function atParseCode(code){
 }
 /* 학년: 출결(나이 → 학년) ↔ 통합관리(유치부 · 1~6학년 · 중학생) */
 const atThisYear = () => new Date().getFullYear();
+const atMonth = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
 function atLabelOf(age){ if(age <= 0) return ''; if(age <= 7) return '유치부'; if(age < 14) return `${age-7}학년`; if(age < 17) return `중${age-13}`; if(age < 20) return `고${age-16}`; return '성인'; }
 function atAgeOf(t){ const m = String(t || '').trim().match(/^([1-6])학년$/); return m ? 7 + +m[1] : 0; }
 const atCurAge = s => (s.age > 0 && s.ageYear > 0) ? s.age + (atThisYear() - s.ageYear) : 0;
@@ -4695,7 +4696,7 @@ async function atSync(){
     const byId = new Map(AT.students.map(s => [s.id, s]));
     const skip = new Set(atGet(AT_SKIP_KEY, []));
     const batch = writeBatch(AT.db); let writes = 0, pulled = 0, removed = [];
-    const now = Date.now(), month = new Date().toISOString().slice(0, 7);
+    const now = Date.now(), month = atMonth();
     for(const r of [...peRoster]){
       if(!r || r.noSync || !r.current) continue;
       if(!r.sid){
@@ -4710,7 +4711,8 @@ async function atSync(){
       }
       const s = byId.get(r.sid);
       if(!s) continue;
-      if((s.status || 'ACTIVE') === 'LEFT'){ removed.push(r); continue; }
+      // 퇴관: 퇴관한 달까지는 명단에 남고 (미납 · 띠 확인), 다음 달부터 빠짐
+      if((s.status || 'ACTIVE') === 'LEFT'){ if(!s.leftMonth || s.leftMonth < atMonth()) removed.push(r); continue; }
       const base = r.sync || {}; const upd = {};
       // 이름
       const sn = String(s.name || '').trim(), rn = String(r.name || '').trim();
@@ -4757,8 +4759,12 @@ async function atSync(){
     const r = peRoster[idx]; const before = peRoster.length;
     del.apply(this, arguments);
     if(r && r.sid && peRoster.length < before && AT.user){
+      let why = null;
       if(confirm(`'${r.name}' 님을 출결 앱에서도 퇴관 처리할까요?\n(아니요를 누르면 출결 앱에는 그대로 두고, 통합관리 명단에서만 빠져요)`)){
-        AT.fs.setDoc(AT.fs.doc(AT.db, 'students', r.sid), { status: 'LEFT', statusReason: '통합관리에서 삭제', leftMonth: new Date().toISOString().slice(0, 7) }, { merge: true });
+        while(why === null || (why !== false && !why.trim())){ const v = prompt(`'${r.name}' 퇴관 사유를 적어 주세요 (수련생 현황에 남아요)\n이번 달까지는 수련비 · 미납 명단에 있고, 다음 달부터 빠져요`, ''); why = v === null ? false : v; }
+      }
+      if(why){
+        AT.fs.setDoc(AT.fs.doc(AT.db, 'students', r.sid), { status: 'LEFT', statusReason: why.trim(), leftMonth: atMonth() }, { merge: true });
       } else { const sk = atGet(AT_SKIP_KEY, []); sk.push(r.sid); atSet(AT_SKIP_KEY, sk); }
     }
   };
