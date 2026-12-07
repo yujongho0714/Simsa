@@ -2705,7 +2705,9 @@ function isGateStep(b){
 }
 function gkStepKey(b){ return b.type === 'color' ? '빨검띠' : `${b.poom}품 1급`; }
 function gkStepOrder(k){ return k === '빨검띠' ? 0 : parseInt(k, 10); }
-function gkMonthNow(){ return gkMonth || document.getElementById('pr-examMonth').value || ''; }
+// 12/7 다음 국기원 심사 달: 3·6·9·12월 중 이번 달 다음 (12월에 다녀왔으면 3월, 못 가면 그다음 분기로)
+function gkNextQuarter(d){ d = d || new Date(); const m = d.getMonth() + 1, n = [3, 6, 9, 12].find(x => x > m); return n ? `${d.getFullYear()}-${String(n).padStart(2, '0')}` : `${d.getFullYear() + 1}-03`; }
+function gkMonthNow(){ return gkMonth || gkNextQuarter(); }
 function gkSetMonth(v){ gkMonth = v || ''; gkRender(); }
 function gkList(){
   return peRoster.map((r, idx) => ({ r, idx })).filter(x => x.r.current.type !== 'invalid' && isGateStep(x.r.current));
@@ -2731,7 +2733,7 @@ function gkRender(){
   if(mi && mi.value !== month) mi.value = month;
   const list = gkList();
   const passN = list.filter(x => x.r.gpass).length;
-  document.getElementById('gk-summary').innerHTML = `심사 대상 <b>${list.length}</b>명 · 합격 <b style="color:var(--ok);">${passN}</b>명 · 미응심 <b>${list.length - passN}</b>명`;
+  document.getElementById('gk-summary').innerHTML = `${month ? Number(month.slice(5)) + '월 ' : ''}국기원심사 대상 <b>${list.length}</b>명 · 합격 <b style="color:var(--ok);">${passN}</b>명 · 미응심 <b>${list.length - passN}</b>명`;
   if(!list.length){
     el.innerHTML = '<div class="empty-state">국기원심사 대상이 없어요.<br>(빨검띠 · 품 1급 원생이 대상이에요)</div>';
     return;
@@ -4479,7 +4481,7 @@ function stDownloadDemo(){
   const startM = prMonth || latestHist || nowM;
   document.getElementById('pr-examMonth').value = startM;
   bcMonth = startM;
-  gkMonth = startM;
+  gkMonth = gkNextQuarter();   // 국기원 탭은 늘 다음 국기원 심사 달로 열려요
   document.getElementById('ge-refMonth').value = geMonth || nowM;
 
   peRender();
