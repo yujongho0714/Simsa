@@ -4848,7 +4848,26 @@ async function atLogin(){
   catch(e){ const c = e.code || ''; atStatus('⚠ 연결 실패: ' + (c.includes('invalid') || c.includes('wrong') ? '이메일·비밀번호가 달라요' : (e.message || c))); }
 }
 // 이 기기에서 전에 로그인했으면 저절로 다시 연결
-(function(){ const cfg = atGet(AT_CFG_KEY, null); if(cfg) atConnect(cfg).catch(e => atStatus('⚠ ' + (e.message || e))); else atStatus('아직 연결 안 됨 — [연결하기]를 눌러 주세요'); })();
+// · 연결 코드는 통합관리 것(클라우드로 따라옴) → 없으면 다른 도장 앱(jd-roster · PC 출결)에 넣은 코드도 씀
+// · 클라우드 내용이 나중에 들어와도(새 기기) 코드가 생기면 그때 저절로 연결
+// · 출결 로그인은 같은 주소(yujongho0714.github.io)의 도장 앱끼리 같이 써요 → 한 앱에서 schp2118로 한 번 로그인하면 다 연결돼요
+function atCfgAny(){
+  const c = atGet(AT_CFG_KEY, null); if(c && c.apiKey && c.projectId) return c;
+  for(const k of ['jdr_cfg', 'jdpc_cfg']){ const x = atGet(k, null); if(x && x.apiKey && x.projectId){ atSet(AT_CFG_KEY, x); return x; } }
+  return null;
+}
+(function atAutoStart(){
+  let tries = 0, started = false;
+  const go = () => {
+    if(started || AT.user) return;
+    const cfg = atCfgAny();
+    if(cfg){ started = true; atConnect(cfg).then(ok => { if(!ok) atStatus('출결 계정(schp2118)으로 한 번만 로그인하면 돼요 — [연결하기]'); }).catch(e => { started = false; atStatus('⚠ ' + (e.message || e)); }); return; }
+    atStatus('아직 연결 안 됨 — [연결하기]를 눌러 주세요');
+    if(++tries < 40) setTimeout(go, 3000);   // 2분 동안 클라우드에서 코드가 들어오는지 지켜봄
+  };
+  go();
+  window.addEventListener('storage', e => { if(e.key === AT_CFG_KEY) go(); });
+})();
 </script>
 <script>
 /* ===================================================================
