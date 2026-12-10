@@ -5304,7 +5304,7 @@ function bkOpen(){
   const mi = document.getElementById('pr-examMonth');
   const month = BK_DEFAULT_MONTH || (mi && mi.value) || nowMonthStr();
   const di = document.getElementById('rp-date');
-  bkState = Object.assign({ month, date: (di && di.value) || rpDateGet() }, bkBuild(month));
+  bkState = Object.assign({ month, date: month === '2026-11' ? '2026-12-07' : ((di && di.value) || rpDateGet()) }, bkBuild(month));   // 11월 회차 줄넘기 심사일 = 12/7
   bkDraw();
 }
 function bkSetMonth(m){ if(!/^\d{4}-\d{2}$/.test(m || '')) return; bkState = Object.assign({ month: m, date: bkState.date }, bkBuild(m)); bkDraw(); }
