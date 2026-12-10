@@ -1508,6 +1508,7 @@ window.__host = {
         </label>
       </div>
       <div class="row-inline" style="margin-top:10px;">
+        <button class="btn ok small" onclick="bkOpen()" style="background:#b91c1c;border-color:#b91c1c">🥋 전체 승급 한 번에 (띠 + 줄넘기)</button>
         <button class="btn ok small" id="pr-completeBtn" onclick="peCompleteExam()">✅ 이번 심사 완료 처리</button>
         <button class="btn ghost small" onclick="peShowHistoryPopup()">📋 승급 현황 보기</button>
         <button class="btn ghost small" onclick="peExportExamBackup()">📤 심사앱용 백업 내보내기</button>
@@ -3751,9 +3752,10 @@ function peGetIssueItems(month){
   if(recs.length){
     const seen = new Set();
     recs.forEach(h => h.changes.forEach(c => {
-      if(seen.has(c.name)) return;
-      seen.add(c.name);
-      src.push({ name:c.name, before:peNormBelt(c.before), after:peNormBelt(c.after) });
+      const k = c.name + '|' + (c.grade || '');   // 이름이 같은 원생(학년 다름)은 따로
+      if(seen.has(k)) return;
+      seen.add(k);
+      src.push({ name:c.name, grade:c.grade || '', before:peNormBelt(c.before), after:peNormBelt(c.after) });
     }));
   } else if(month === cur){
     peRoster.forEach(r => { if(r.pass && r.current.type !== 'invalid' && !isGateStep(r.current)) src.push({ name:r.name, before:r.current, after:peNextBelt(r.current) }); });
@@ -3763,9 +3765,12 @@ function peGetIssueItems(month){
     if(x.before.type !== 'color' || x.after.type === 'invalid') return;
     if(x.after.type === 'poom' && x.before.idx !== BELTS_COLOR.length - 1) return;
     if(x.after.type === 'color' && x.after.idx === x.before.idx) return;
-    const p = peRoster.find(r => r.name === x.name);
-    out.push({ name:x.name, grade:(p && p.grade) || '', from:peFormatBelt(x.before), fromBelt:x.before, nextBelt:peBeltGroup(x.after), toLabel:peFormatBelt(x.after) });
+    const p = peRoster.find(r => r.name === x.name && (!x.grade || r.grade === x.grade)) || peRoster.find(r => r.name === x.name);
+    out.push({ name:x.name, grade:x.grade || (p && p.grade) || '', from:peFormatBelt(x.before), fromBelt:x.before, nextBelt:peBeltGroup(x.after), toLabel:peFormatBelt(x.after) });
   });
+  // 같은 이름이 둘 이상이면 지급 체크가 섞이지 않게 이름 뒤에 학년을 붙여요
+  const nameCnt = {}; out.forEach(o => { nameCnt[o.name] = (nameCnt[o.name] || 0) + 1; });
+  out.forEach(o => { if(nameCnt[o.name] > 1 && o.grade) o.name = `${o.name} (${o.grade})`; });
   return out;
 }
 function peGetDueList(month){ return peGetIssueItems(month); }
@@ -5177,5 +5182,157 @@ async function rpcPrint(){
 try{ if(typeof rpRender==='function') rpRender(); }catch(e){}
 </script>
 <script src="https://yujongho0714.github.io/allinone/back-guard.js" defer></script>
+<script>
+/* ===================================================================
+   🥋 전체 승급 한 번에 (bk)  — 태권도 띠 + 줄넘기 급
+   · 띠: 띠가 들어 있는 원생 전원 다음 띠로 (국기원 대상 빨검띠 · N품 1급은 빼요 · 품 안에서는 급만 내려가요)
+   · 줄넘기: 9급~2급 원생 전원 한 급 올림 (1급 · 주니어는 로프마스터 심사라 빼요 · 줄넘기 급 없는 원생은 그대로)
+   · 같은 심사 회차에 이미 올라간 원생은 다시 안 올려요 (두 번 눌러도 한 번만)
+   · 하기 전 상태를 통째로 저장해 두고 '전체 승급 되돌리기'로 그대로 돌아가요
+   · 저장하면 출결 앱 · 클라우드에도 자동으로 맞춰져요 (기존 저장 흐름 그대로)
+=================================================================== */
+const BK_SNAP_KEY = 'tkd_bulk_snapshot_v1';
+const BK_DEFAULT_MONTH = '2026-11';   // 이번 전체 승급은 11월 심사 회차
+let bkState = null;
+function bkKey(r){ return String(r.name || '').trim() + '|' + String(r.grade || ''); }
+function bkBeltDone(month){ const s = new Set(); peHistory.filter(h => h.month === month).forEach(h => (h.changes || []).forEach(c => s.add(String(c.name || '').trim() + '|' + String(c.grade || '')) )); return s; }
+function bkBeltDoneName(month){ const s = new Set(); peHistory.filter(h => h.month === month).forEach(h => (h.changes || []).forEach(c => { if(!c.grade) s.add(String(c.name || '').trim()); })); return s; }
+function bkRopeDone(month){ const s = new Set(); rpHist.filter(h => h.month === month || (h.date && h.date.slice(0, 7) === month)).forEach(h => (h.changes || []).forEach(c => s.add(String(c.name || '').trim() + '|' + String(c.grade || '')))); return s; }
+function bkBuild(month){
+  const bDone = bkBeltDone(month), bDoneN = bkBeltDoneName(month), rDone = bkRopeDone(month);
+  const belt = [], rope = [], skip = [];
+  peRoster.forEach((r, idx) => {
+    if(!r || !String(r.name || '').trim()) return;
+    const k = bkKey(r);
+    // 띠
+    if(!r.current || r.current.type === 'invalid') skip.push({ r, why: '띠 미입력' });
+    else if(isGateStep(r.current)) skip.push({ r, why: `국기원 대상 (${peFormatBelt(r.current)})` });
+    else if(bDone.has(k) || bDoneN.has(String(r.name).trim())) skip.push({ r, why: '이번 회차 띠 이미 승급' });
+    else belt.push({ idx, r, on: true, from: r.current, to: peNextBelt(r.current) });
+    // 줄넘기
+    if(RP_ORDER.includes(r.rope) && !RP_GATE.includes(r.rope) && r.rope !== RP_TOP && rpNext(r.rope)){
+      if(rDone.has(k)) skip.push({ r, why: '이번 회차 줄넘기 이미 승급' });
+      else rope.push({ idx, r, on: true, from: r.rope, to: rpNext(r.rope) });
+    }
+  });
+  return { belt, rope, skip };
+}
+/* 띠를 새로 줘야 하는 경우: 색띠 → 다음 색띠 (품 안에서 급만 바뀌면 띠 그대로) */
+function bkNeedsBelt(x){ return x.from.type === 'color' && x.to.type === 'color' && x.to.idx !== x.from.idx; }
+function bkOpen(){
+  const mi = document.getElementById('pr-examMonth');
+  const month = BK_DEFAULT_MONTH || (mi && mi.value) || nowMonthStr();
+  const di = document.getElementById('rp-date');
+  bkState = Object.assign({ month, date: (di && di.value) || rpDateGet() }, bkBuild(month));
+  bkDraw();
+}
+function bkSetMonth(m){ if(!/^\d{4}-\d{2}$/.test(m || '')) return; bkState = Object.assign({ month: m, date: bkState.date }, bkBuild(m)); bkDraw(); }
+function bkToggle(kind, i, v){ if(bkState && bkState[kind][i]){ bkState[kind][i].on = !!v; bkDrawCounts(); } }
+function bkAll(kind, v){ if(!bkState) return; bkState[kind].forEach(x => x.on = v); bkDraw(); }
+function bkCountsHtml(){
+  const sel = bkState.belt.filter(x => x.on && bkNeedsBelt(x)); const by = {};
+  sel.forEach(x => { by[x.to.value] = (by[x.to.value] || 0) + 1; });
+  const chips = BELTS_COLOR.filter(b => by[b]).map(b => { const c = beltCategoryCss(b); return `<span style="display:inline-flex;align-items:center;gap:6px;margin:3px 8px 3px 0"><span class="bc-to" style="background:${c.bg};color:${c.fg};padding:3px 10px;border-radius:999px">${escapeHtml(b)}</span><b>${by[b]}개</b></span>`; }).join('');
+  return `<div style="font-weight:900;margin-bottom:4px">새로 필요한 띠 · 모두 ${sel.length}개</div>${chips || '<span class="sub">새로 줄 띠가 없어요</span>'}`;
+}
+function bkDrawCounts(){
+  const el = document.getElementById('bk-counts'); if(el) el.innerHTML = bkCountsHtml();
+  const b = bkState.belt.filter(x => x.on).length, r = bkState.rope.filter(x => x.on).length;
+  const go = document.getElementById('bk-go'); if(go){ go.textContent = `✅ 승급 처리 (띠 ${b}명 · 줄넘기 ${r}명)`; go.disabled = !(b + r); }
+}
+function bkDraw(){
+  const S = bkState; const label = peMonthLabel(S.month);
+  const row = (kind, x, i, txt) => `<label class="pr-check-chip ${x.on ? 'on' : ''}" style="display:flex;align-items:center;gap:8px;margin-bottom:5px;cursor:pointer"><input type="checkbox" ${x.on ? 'checked' : ''} onchange="bkToggle('${kind}',${i},this.checked);this.parentNode.classList.toggle('on',this.checked)"><span style="flex:1"><b>${escapeHtml(x.r.name)}</b>${x.r.grade ? ` <small style="color:var(--sub)">${escapeHtml(x.r.grade)}</small>` : ''}</span><span>${txt}</span></label>`;
+  const beltRows = S.belt.map((x, i) => row('belt', x, i, `${escapeHtml(peFormatBelt(x.from))} → <b>${escapeHtml(peFormatBelt(x.to))}</b>${bkNeedsBelt(x) ? '' : ' <small style="color:var(--sub)">(띠 그대로)</small>'}`)).join('');
+  const ropeRows = S.rope.map((x, i) => row('rope', x, i, `${escapeHtml(x.from)} → <b>${escapeHtml(x.to)}</b>`)).join('');
+  const skipHtml = S.skip.length ? `<details style="margin-top:10px"><summary style="cursor:pointer;font-weight:800">안 올라가는 원생 ${S.skip.length}건 (국기원 대상 · 띠 미입력 · 이미 승급)</summary><div class="sub" style="margin-top:6px">${S.skip.map(s => `${escapeHtml(s.r.name)} · ${escapeHtml(s.why)}`).join('<br>')}</div></details>` : '';
+  peOpenModal('🥋 전체 승급 한 번에',
+    `<div class="row-inline" style="gap:10px;flex-wrap:wrap">
+       <div class="field" style="flex:1;min-width:150px"><label>심사 회차 (띠 체크 · 승급 기록 달)</label><input type="month" value="${S.month}" onchange="bkSetMonth(this.value)"></div>
+       <div class="field" style="flex:1;min-width:150px"><label>줄넘기 심사 날짜 (급수증에 들어가요)</label><input type="date" value="${S.date}" onchange="bkState.date=this.value"></div>
+     </div>
+     <div class="sub" style="margin:6px 0 10px"><b>${escapeHtml(label)} 심사</b>로 처리해요. 국기원 대상(빨검띠 · 1품 1급 · 2품 1급 · 3품 1급)과 줄넘기 1급 · 주니어는 빠져요. 이미 이 회차에 올라간 원생은 다시 안 올려요. 빼고 싶은 원생은 체크를 끄세요.</div>
+     <div id="bk-counts" class="card" style="margin:0 0 10px;padding:10px 12px">${bkCountsHtml()}</div>
+     <details open><summary style="cursor:pointer;font-weight:900;margin-bottom:6px">🥋 태권도 띠 ${S.belt.length}명 <button class="btn small ghost" onclick="event.preventDefault();bkAll('belt',true)">전체 선택</button> <button class="btn small ghost" onclick="event.preventDefault();bkAll('belt',false)">전체 해제</button></summary>${beltRows || '<div class="sub">올릴 원생이 없어요</div>'}</details>
+     <details open style="margin-top:10px"><summary style="cursor:pointer;font-weight:900;margin-bottom:6px">🪢 줄넘기 ${S.rope.length}명 <button class="btn small ghost" onclick="event.preventDefault();bkAll('rope',true)">전체 선택</button> <button class="btn small ghost" onclick="event.preventDefault();bkAll('rope',false)">전체 해제</button></summary>${ropeRows || '<div class="sub">올릴 원생이 없어요</div>'}</details>
+     ${skipHtml}`,
+    `<button class="btn ok" id="bk-go" onclick="bkApply()">✅ 승급 처리</button><button class="btn ghost small" onclick="peCloseModal()">닫기</button>`);
+  bkDrawCounts();
+}
+function bkApply(){
+  const S = bkState; if(!S) return;
+  const belts = S.belt.filter(x => x.on), ropes = S.rope.filter(x => x.on);
+  if(!belts.length && !ropes.length){ showToast('승급할 원생을 골라 주세요.'); return; }
+  if(ropes.length && !/^\d{4}-\d{2}-\d{2}$/.test(S.date || '')){ showToast('줄넘기 심사 날짜를 골라 주세요.'); return; }
+  if(!confirm(`${peMonthLabel(S.month)} 심사로 승급 처리할까요?\n\n태권도 띠 ${belts.length}명 → 다음 띠\n줄넘기 ${ropes.length}명 → 한 급 위\n\n(잘못했으면 '전체 승급 되돌리기'로 하기 전으로 돌아가요)`)) return;
+  // 하기 전 상태 통째로 저장 (되돌리기용)
+  try{ localStorage.setItem(BK_SNAP_KEY, JSON.stringify({ label: `${peMonthLabel(S.month)} 전체 승급`, month: S.month, at: Date.now(), roster: peRoster, history: peHistory, rope: rpHist })); }catch(e){ if(!confirm('되돌리기용 저장을 못 했어요 (저장 공간 부족). 그래도 진행할까요?')) return; }
+  const now = Date.now(); const beltRows = [], ropeRows = [];
+  // 띠 (이름이 같은 원생도 각각 정확히)
+  let rec = peHistory.find(h => h.month === S.month); const isNew = !rec;
+  if(isNew) rec = { month: S.month, doneAt: now, changes: [], absent: [] };
+  belts.forEach(x => {
+    const p = x.r; if(!p.current || p.current.type === 'invalid' || isGateStep(p.current)) return;
+    if(!peSameBelt(p.current, x.from)) return;   // 그사이 바뀐 원생은 건너뜀
+    const before = p.current, after = peNextBelt(before);
+    p.current = after; p.pass = false; p.passBand = ''; p.gpass = false;
+    rec.changes.push({ name: p.name, grade: p.grade || '', before, after, band: '', bulk: true });
+    beltRows.push({ name: p.name, grade: p.grade || '', before, after, status: 'promoted', note: '' });
+  });
+  if(rec.changes.length){ rec.doneAt = now; if(isNew) peHistory.push(rec); }
+  // 줄넘기
+  if(ropes.length){
+    const rrec = { date: S.date, kind: 'normal', month: S.month, bulk: true, doneAt: now, changes: [] };
+    ropes.forEach(x => { const p = x.r; if(p.rope !== x.from) return; const before = p.rope, after = rpNext(before); if(!after) return;
+      p.rope = after; p.ropeAt = now; p.rpass = false; rrec.changes.push({ name: p.name, grade: p.grade || '', before, after }); ropeRows.push({ name: p.name, grade: p.grade || '', before, after }); });
+    if(rrec.changes.length){ rpHist.push(rrec); rpDateSet(S.date); const di = document.getElementById('rp-date'); if(di) di.value = S.date; }
+  }
+  peHistSave(); rpHistSave(); peSave(); try{ peRender(); }catch(e){}
+  try{ peAutoBackup(); }catch(e){}
+  bkState = { month: S.month, date: S.date, beltRows, ropeRows };
+  bkShowResult();
+}
+function bkShowResult(){
+  const S = bkState; if(!S || !S.beltRows) return;
+  const need = S.beltRows.filter(r => r.before.type === 'color' && r.after.type === 'color');
+  const by = {}; need.forEach(r => { (by[r.after.value] = by[r.after.value] || []).push(r); });
+  const groups = BELTS_COLOR.filter(b => by[b]).map(b => { const c = beltCategoryCss(b);
+    return `<div style="margin:8px 0 4px"><span class="bc-to" style="background:${c.bg};color:${c.fg};padding:4px 12px;border-radius:999px">${escapeHtml(b)}</span> <b>${by[b].length}개</b></div><div class="sub">${by[b].map(r => escapeHtml(r.name) + ' (' + escapeHtml(peFormatBelt(r.before)) + ')').join(', ')}</div>`; }).join('');
+  const poom = S.beltRows.filter(r => !(r.before.type === 'color' && r.after.type === 'color'));
+  peOpenModal(`✅ ${peMonthLabel(S.month)} 전체 승급 완료`,
+    `<div class="card" style="margin:0 0 10px;padding:10px 12px"><b>태권도 띠 ${S.beltRows.length}명</b> · 새로 필요한 띠 <b>${need.length}개</b> · <b>줄넘기 ${S.ropeRows.length}명</b><div class="sub" style="margin-top:4px">출결 앱 · 클라우드에도 자동으로 맞춰져요. 띠 체크 탭에 ${escapeHtml(peMonthLabel(S.month))} 지급 명단이 생겼어요.</div></div>
+     <div style="font-weight:900">🎽 띠 바뀌는 명단 (새 띠별)</div>${groups || '<div class="sub">새로 줄 띠가 없어요</div>'}
+     ${poom.length ? `<div style="font-weight:900;margin-top:12px">품 안에서 급만 바뀐 원생 ${poom.length}명 <small style="color:var(--sub)">(띠 그대로)</small></div><div class="sub">${poom.map(r => `${escapeHtml(r.name)} ${escapeHtml(peFormatBelt(r.before))}→${escapeHtml(peFormatBelt(r.after))}`).join(', ')}</div>` : ''}
+     ${S.ropeRows.length ? `<div style="font-weight:900;margin-top:12px">🪢 줄넘기 ${S.ropeRows.length}명 · 심사일 ${escapeHtml(S.date)}</div><div class="sub">${S.ropeRows.map(r => `${escapeHtml(r.name)} ${escapeHtml(r.before)}→${escapeHtml(r.after)}`).join(', ')}</div>` : ''}`,
+    `<button class="btn ok small" onclick="bkExcel()">📊 명단 · 띠 엑셀</button>
+     <button class="btn small" onclick="peGoBeltTab('${S.month}')">🎽 띠 체크</button>
+     ${S.ropeRows.length ? `<button class="btn small" onclick="peCloseModal();rpcOpen()">📄 급수증</button>` : ''}
+     <button class="btn ghost small" onclick="bkUndo()">↩ 되돌리기</button>
+     <button class="btn ghost small" onclick="peCloseModal()">닫기</button>`);
+}
+function bkExcel(){
+  const S = bkState; if(!S || !S.beltRows) return;
+  const wb = XLSX.utils.book_new();
+  const need = S.beltRows.filter(r => r.before.type === 'color' && r.after.type === 'color');
+  const cnt = BELTS_COLOR.map(b => [b, need.filter(r => r.after.value === b).length]).filter(x => x[1] > 0);
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['새 띠', '필요 개수']].concat(cnt, [['합계', need.length]])), '필요한 띠');
+  const order = r => (r.after.type === 'color' ? r.after.idx : 100);
+  const belts = S.beltRows.slice().sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name, 'ko'))
+    .map(r => [r.name, r.grade, peFormatBelt(r.before), peFormatBelt(r.after), (r.before.type === 'color' && r.after.type === 'color') ? '새 띠 지급' : '띠 그대로']);
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['이름', '학년', '전 띠', '새 띠', '띠 지급']].concat(belts)), '띠 바뀌는 명단');
+  if(S.ropeRows.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['이름', '학년', '전 급', '새 급']].concat(S.ropeRows.map(r => [r.name, r.grade, r.before, r.after]))), '줄넘기 승급');
+  XLSX.writeFile(wb, `promotion_${S.month}.xlsx`);
+}
+function bkUndo(){
+  let snap = null; try{ snap = JSON.parse(localStorage.getItem(BK_SNAP_KEY)); }catch(e){}
+  if(!snap || !Array.isArray(snap.roster)){ showToast('되돌릴 전체 승급이 없어요.'); return; }
+  if(!confirm(`'${snap.label}' 하기 직전으로 되돌릴까요?\n(띠 · 줄넘기 급 · 승급 기록이 그때로 돌아가요)`)) return;
+  peRoster = snap.roster; peHistory = Array.isArray(snap.history) ? snap.history : []; rpHist = Array.isArray(snap.rope) ? snap.rope : [];
+  try{ localStorage.removeItem(BK_SNAP_KEY); }catch(e){}
+  peHistSave(); rpHistSave(); peSave(); try{ peRender(); }catch(e){}
+  peCloseModal(); showToast('전체 승급 전으로 되돌렸어요.');
+}
+</script>
+
 </body>
 </html>
