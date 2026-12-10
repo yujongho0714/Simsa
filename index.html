@@ -5211,6 +5211,36 @@ try{ if(typeof rpRender==='function') rpRender(); }catch(e){}
    · 저장하면 출결 앱 · 클라우드에도 자동으로 맞춰져요 (기존 저장 흐름 그대로)
 =================================================================== */
 const BK_SNAP_KEY = 'tkd_bulk_snapshot_v1';
+/* 원장님이 12/7에 보내준 11월 회차 줄넘기 심사 명단 (적힌 급 = 심사 보기 전 급) → 이 원생들은 이 급 기준으로 한 급 올려요 */
+const BK_ROPE_LIST_1207 = `8급 박윤
+9급 김서율
+7급 유다현
+6급 박건 조예준
+5급 허윤 이동율
+1급 김나연 김정현 신서우
+정연아 김한보리 김도아 김오름 김시우 무급
+6급 김해솔
+7급 박하윤
+6급 이유빈
+6급 이도훈
+9급 김서진
+3급 배찬우
+8급 조예린
+5급 김주훈
+4급 김유찬
+6급 서재윤
+1급 김지운
+2급 최다온
+송소은 이태양 오하진 곽소이 3급
+박서준 김시우 2급
+홍시우 유준혁 1급`;
+function bkRopeList(){
+  const out = [];
+  BK_ROPE_LIST_1207.split('\n').forEach(line => { const t = line.split(/\s+/).filter(Boolean); let g = ''; const ns = [];
+    t.forEach(w => { const m = w.match(/^(\d)급$/); if(m){ if(!g) g = m[1] + '급'; return; } if(/^무급/.test(w)){ if(!g) g = '무급'; return; } if(/^[가-힣]{2,5}$/.test(w)) ns.push(w); });
+    if(g) ns.forEach(n => out.push({ n, g })); });
+  return out;
+}
 const BK_DEFAULT_MONTH = '2026-11';   // 이번 전체 승급은 11월 심사 회차
 let bkState = null;
 function bkKey(r){ return String(r.name || '').trim() + '|' + String(r.grade || ''); }
@@ -5227,6 +5257,14 @@ function bkBuild(month){
   const bCh = [].concat(...peHistory.filter(h => h.month === month).map(h => h.changes || []));
   const rCh = [].concat(...rpHist.filter(h => h.month === month || (h.date && h.date.slice(0, 7) === month)).map(h => h.changes || []));
   const belt = [], rope = [], skip = [];
+  // 12/7 명단 → 원생 짝짓기 (같은 이름이 여럿이면 지금 급이 같은 원생 → 남은 원생)
+  const LO = new Map(); const used = new Set();
+  const L = month === '2026-11' ? bkRopeList() : [];
+  const cands = n => peRoster.filter(r => String(r.name || '').trim() === n);
+  L.forEach(o => { const c = cands(o.n).filter(r => !used.has(r)); if(c.length === 1){ LO.set(c[0], o.g); used.add(c[0]); } });
+  L.forEach(o => { if(cands(o.n).some(r => LO.get(r) === o.g)) return; const c = cands(o.n).filter(r => !used.has(r)); const same = c.filter(r => r.rope === o.g); const pick = same.length === 1 ? same[0] : (c.length === 1 ? c[0] : null); if(pick){ LO.set(pick, o.g); used.add(pick); } });
+  const missing = L.filter(o => !cands(o.n).some(r => LO.get(r) === o.g));
+  missing.forEach(o => skip.push({ r: { name: o.n }, why: `12/7 줄넘기 명단(${o.g})인데 ${cands(o.n).length ? '같은 이름이 여럿이라 누군지 몰라요 · 원생설정에서 직접 고쳐 주세요' : '명단에 없는 이름'}` }));
   peRoster.forEach((r, idx) => {
     if(!r || !String(r.name || '').trim()) return;
     // 띠
@@ -5240,6 +5278,13 @@ function bkBuild(month){
     else belt.push({ idx, r, on: true, from: r.current, to: peNextBelt(r.current) });
     // 줄넘기
     const rc = bkFindRec(rCh, r);
+    if(LO.has(r)){
+      const g = LO.get(r), nx = (RP_ORDER.includes(g) && !RP_GATE.includes(g) && g !== RP_TOP) ? rpNext(g) : null;
+      if(rc && r.rope === rc.after){ skip.push({ r, why: `이번 회차 줄넘기 이미 승급 (${rc.after})` }); return; }
+      if(!nx){ if(r.rope !== g && g !== '무급') rope.push({ idx, r, on: true, from: r.rope || '', to: g, list: true, keep: true }); else skip.push({ r, why: `12/7 명단 ${g} · 그대로` }); return; }
+      if(r.rope === nx){ skip.push({ r, why: `12/7 명단 ${g} → 이미 ${nx}` }); return; }
+      rope.push({ idx, r, on: true, from: r.rope || '', base: g, to: nx, list: true }); return;
+    }
     if(rc && r.rope === rc.after) skip.push({ r, why: `이번 회차 줄넘기 이미 승급 (${rc.after})` });
     else if(rc && r.rope === rc.before && rc.after) rope.push({ idx, r, on: true, from: r.rope, to: rc.after, redo: true });
     else if(RP_ORDER.includes(r.rope) && !RP_GATE.includes(r.rope) && r.rope !== RP_TOP && rpNext(r.rope)){
@@ -5280,7 +5325,7 @@ function bkDraw(){
   const S = bkState; const label = peMonthLabel(S.month);
   const row = (kind, x, i, txt) => `<label class="pr-check-chip ${x.on ? 'on' : ''}" style="display:flex;align-items:center;gap:8px;margin-bottom:5px;cursor:pointer"><input type="checkbox" ${x.on ? 'checked' : ''} onchange="bkToggle('${kind}',${i},this.checked);this.parentNode.classList.toggle('on',this.checked)"><span style="flex:1"><b>${escapeHtml(x.r.name)}</b>${x.r.grade ? ` <small style="color:var(--sub)">${escapeHtml(x.r.grade)}</small>` : ''}</span><span>${txt}</span></label>`;
   const beltRows = S.belt.map((x, i) => row('belt', x, i, `${escapeHtml(peFormatBelt(x.from))} → <b>${escapeHtml(peFormatBelt(x.to))}</b>${bkNeedsBelt(x) ? '' : ' <small style="color:var(--sub)">(띠 그대로)</small>'}${x.redo ? ' <small style="color:#b45309">(11월 기록은 있는데 안 올라가 있었음)</small>'.replace('11월', peMonthLabel(S.month)) : ''}${x.note ? `<br><small style="color:#b45309">${escapeHtml(x.note)}</small>` : ''}`)).join('');
-  const ropeRows = S.rope.map((x, i) => row('rope', x, i, `${escapeHtml(x.from)} → <b>${escapeHtml(x.to)}</b>${x.redo ? ' <small style="color:#b45309">(기록은 있는데 안 올라가 있었음)</small>' : ''}${x.note ? `<br><small style="color:#b45309">${escapeHtml(x.note)}</small>` : ''}`)).join('');
+  const ropeRows = S.rope.map((x, i) => row('rope', x, i, `${x.list ? `<small style="color:#1d4ed8">12/7 명단 ${escapeHtml(x.base || x.to)}</small> ` : ''}${escapeHtml(x.base || x.from || '없음')} → <b>${escapeHtml(x.to)}</b>${x.redo ? ' <small style="color:#b45309">(기록은 있는데 안 올라가 있었음)</small>' : ''}${x.note ? `<br><small style="color:#b45309">${escapeHtml(x.note)}</small>` : ''}`)).join('');
   const skipHtml = S.skip.length ? `<details style="margin-top:10px"><summary style="cursor:pointer;font-weight:800">안 올라가는 원생 ${S.skip.length}건 (국기원 대상 · 띠 미입력 · 이미 올라가 있음)</summary><div class="sub" style="margin-top:6px">${S.skip.map(s => `${escapeHtml(s.r.name)} · ${escapeHtml(s.why)}`).join('<br>')}</div></details>` : '';
   peOpenModal('🥋 전체 승급 한 번에',
     `<div class="row-inline" style="gap:10px;flex-wrap:wrap">
@@ -5320,8 +5365,9 @@ function bkApply(){
   // 줄넘기
   if(ropes.length){
     const rrec = { date: S.date, kind: 'normal', month: S.month, bulk: true, doneAt: now, changes: [] };
-    ropes.forEach(x => { const p = x.r; if(p.rope !== x.from) return; const before = p.rope, after = x.to; if(!after) return;
-      p.rope = after; p.ropeAt = now; p.rpass = false; if(!x.redo) rrec.changes.push({ name: p.name, grade: p.grade || '', before, after }); ropeRows.push({ name: p.name, grade: p.grade || '', before, after }); });
+    ropes.forEach(x => { const p = x.r; if((p.rope || '') !== (x.from || '')) return; const before = x.base || p.rope, after = x.to; if(!after) return;
+      p.rope = after; p.ropeAt = now; p.rpass = false; if(x.keep) return;   // 1급 등 급만 명단대로 맞춤 (승급 아님 · 급수증 없음)
+      if(!x.redo) rrec.changes.push({ name: p.name, grade: p.grade || '', before, after }); ropeRows.push({ name: p.name, grade: p.grade || '', before, after }); });
     if(rrec.changes.length){ rpHist.push(rrec); rpDateSet(S.date); const di = document.getElementById('rp-date'); if(di) di.value = S.date; }
   }
   peHistSave(); rpHistSave(); peSave(); try{ peRender(); }catch(e){}
