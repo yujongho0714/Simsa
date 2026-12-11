@@ -4526,6 +4526,7 @@ function bsBeltMap(){
     const t = peFormatBelt(r.current); if(!t) return;
     const n = String(r.name).trim(), g = String(r.grade || '').trim(), k = n + '|' + g;
     const old = seen[k];
+    try{ atFixBeltAt(r); }catch(e){}
     let at = old && old.b === t ? old.at : (first ? 0 : now);   // 처음 한 번은 '예전부터'(0)로 봄
     if(r.beltAt && r.beltAt > at && (!old || old.b !== t || r.beltAt >= old.at)) at = r.beltAt;
     keep[k] = { b: t, at };
@@ -4745,6 +4746,20 @@ function atNewPe(s){
   return { name: String(s.name || '').trim(), grade: atToPe(s), current: b ? peParseBeltString(b) : { type:'invalid', raw:'' }, pass:false, sid: s.id, rope: String(s.jumpGrade || '').trim(), sync: { name: String(s.name || '').trim(), grade: atToPe(s), belt: b, rope: String(s.jumpGrade || '').trim() } };
 }
 
+/* 12/11 승급으로 올린 띠의 '바뀐 때'를 승급 기록에서 되찾아요.
+   (전에는 승급해도 바뀐 때가 안 남아서, 출결 쪽의 옛 띠가 '더 나중 것'으로 보여 출결에 안 올라가거나 도로 내려갔어요) */
+function atPromoAt(r){
+  let at = 0; if(!r || !r.current || r.current.type === 'invalid') return 0;
+  const n = String(r.name || '').trim();
+  (peHistory || []).forEach(h => (h && h.changes || []).forEach(c => {
+    if(String(c.name || '').trim() !== n || !c.after) return;
+    if(c.grade && r.grade && c.grade !== r.grade && (peRoster || []).filter(x => x && String(x.name).trim() === n).length > 1) return;   // 같은 이름 다른 아이
+    try{ if(peSameBelt(c.after, r.current) && (h.doneAt || 0) > at) at = h.doneAt; }catch(e){}
+  }));
+  return at;
+}
+function atFixBeltAt(r){ const pa = atPromoAt(r); if(pa > (r.beltAt || 0)) r.beltAt = pa; }
+
 /* 계속 맞추기 (출결이 바뀌거나 통합관리가 저장될 때) */
 let atSaving = false;
 async function atSync(){
@@ -4758,6 +4773,7 @@ async function atSync(){
     const now = Date.now(), month = atMonth();
     for(const r of [...peRoster]){
       if(!r || r.noSync || !r.current) continue;
+      atFixBeltAt(r);
       if(!r.sid){
         // 통합관리에서 새로 추가한 원생 → 출결에 추가
         const ref = doc(collection(AT.db, 'students'));
@@ -4788,7 +4804,7 @@ async function atSync(){
       const sb = atNormBelt(s.belt), rb = r.current.type === 'invalid' ? '' : peFormatBelt(r.current);
       if(sb !== rb){
         const peChanged = rb !== (base.belt || ''), fsChanged = sb !== (base.belt || '');
-        const fsWins = !!sb && fsChanged && (!peChanged || !rb || (s.beltAt || 0) > (r.beltAt || 0));   // 빈 띠는 이기지 않음
+        const fsWins = !!sb && fsChanged && (!rb || (s.beltAt || 0) > (r.beltAt || 0) || (!peChanged && !r.beltAt));   // 빈 띠는 이기지 않음 · 출결 띠가 더 나중에 바뀐 것일 때만 출결 것
         if(fsWins){ if(sb){ r.current = peParseBeltString(sb); r.beltAt = s.beltAt || now; pulled++; } }
         else if(rb){ upd.belt = rb; upd.beltManual = false; upd.beltAt = now; r.beltAt = now; }
       }
@@ -5357,7 +5373,7 @@ function bkApply(){
     if(!peSameBelt(p.current, x.from)) return;   // 그사이 바뀐 원생은 건너뜀
     const before = p.current, after = x.to;
     if(!after || after.type === 'invalid') return;
-    p.current = after; p.pass = false; p.passBand = ''; p.gpass = false;
+    p.current = after; p.beltAt = now; p.pass = false; p.passBand = ''; p.gpass = false;
     if(!x.redo) rec.changes.push({ name: p.name, grade: p.grade || '', before, after, band: '', bulk: true });
     beltRows.push({ name: p.name, grade: p.grade || '', before, after, status: 'promoted', note: '' });
   });
@@ -5383,7 +5399,7 @@ function bkShowResult(){
     return `<div style="margin:8px 0 4px"><span class="bc-to" style="background:${c.bg};color:${c.fg};padding:4px 12px;border-radius:999px">${escapeHtml(b)}</span> <b>${by[b].length}개</b></div><div class="sub">${by[b].map(r => escapeHtml(r.name) + ' (' + escapeHtml(peFormatBelt(r.before)) + ')').join(', ')}</div>`; }).join('');
   const poom = S.beltRows.filter(r => !(r.before.type === 'color' && r.after.type === 'color'));
   peOpenModal(`✅ ${peMonthLabel(S.month)} 전체 승급 완료`,
-    `<div class="card" style="margin:0 0 10px;padding:10px 12px"><b>태권도 띠 ${S.beltRows.length}명</b> · 새로 필요한 띠 <b>${need.length}개</b> · <b>줄넘기 ${S.ropeRows.length}명</b><div class="sub" style="margin-top:4px">출결 앱 · 클라우드에도 자동으로 맞춰져요. 띠 체크 탭에 ${escapeHtml(peMonthLabel(S.month))} 지급 명단이 생겼어요.</div></div>
+    `<div class="card" style="margin:0 0 10px;padding:10px 12px"><b>태권도 띠 ${S.beltRows.length}명</b> · 새로 필요한 띠 <b>${need.length}개</b> · <b>줄넘기 ${S.ropeRows.length}명</b><div class="sub" style="margin-top:4px">${(typeof AT !== 'undefined' && AT.user) ? '출결 앱 · 클라우드에도 자동으로 맞춰져요.' : '<b style="color:#b91c1c">이 기기는 출결 앱과 연결이 안 돼 있어서 출결에는 아직 안 올라가요. 출결과 연결된 기기에서 통합관리를 열면 그때 올라가요.</b>'} 띠 체크 탭에 ${escapeHtml(peMonthLabel(S.month))} 지급 명단이 생겼어요.</div></div>
      <div style="font-weight:900">🎽 띠 바뀌는 명단 (새 띠별)</div>${groups || '<div class="sub">새로 줄 띠가 없어요</div>'}
      ${poom.length ? `<div style="font-weight:900;margin-top:12px">품 안에서 급만 바뀐 원생 ${poom.length}명 <small style="color:var(--sub)">(띠 그대로)</small></div><div class="sub">${poom.map(r => `${escapeHtml(r.name)} ${escapeHtml(peFormatBelt(r.before))}→${escapeHtml(peFormatBelt(r.after))}`).join(', ')}</div>` : ''}
      ${S.ropeRows.length ? `<div style="font-weight:900;margin-top:12px">🪢 줄넘기 ${S.ropeRows.length}명 · 심사일 ${escapeHtml(S.date)}</div><div class="sub">${S.ropeRows.map(r => `${escapeHtml(r.name)} ${escapeHtml(r.before)}→${escapeHtml(r.after)}`).join(', ')}</div>` : ''}`,
