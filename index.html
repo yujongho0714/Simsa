@@ -428,6 +428,7 @@
       <b>🔗 출결 앱 원생 명단 연동</b>
       <span id="at-status" style="font-size:12.5px;color:var(--sub);flex:1;min-width:160px;"></span>
       <button class="btn ghost small" onclick="atToggle()">연결하기</button>
+      <button class="btn ghost small" onclick="atForcePe()">통합관리 띠로 출결 맞추기</button>
       <button class="btn small" onclick="atSchedule()">지금 맞추기</button>
     </div>
     <div id="at-set" style="display:none;margin-top:8px;">
@@ -4489,11 +4490,9 @@ function stDownloadDemo(){
   gkMonth = gkNextQuarter();   // 국기원 탭은 늘 다음 국기원 심사 달로 열려요
   document.getElementById('ge-refMonth').value = geMonth || nowM;
 
-  peRender();
-  geRender();
-  bcRender();
-  stRender();
-  examInit();
+  // 12/11 하나가 넘어져도 나머지(출결 연결 · 띠 보내기)는 계속 켜지게 따로따로 그려요
+  // (전에는 원생 설정 그리다가 '줄넘기 급 목록이 아직 없음' 오류가 나면, 그 아래에 있는 출결 연결이 통째로 안 켜졌어요)
+  [peRender, geRender, bcRender, stRender, examInit].forEach(f => { try{ f(); }catch(e){ console.error('처음 그리기 오류', e); } });
 })();
 
 /* ===================================================================
@@ -4765,6 +4764,9 @@ let atSaving = false;
 async function atSync(){
   if(!AT.ready || !AT.user || AT.busy || !atGet(AT_LINKED_KEY, false)) return;
   AT.busy = true;
+  // '한 번만 통합관리 것으로' 표시가 있으면 이번 맞추기는 통합관리 띠가 이겨요
+  const once = !AT.force && atGet('tkd_attend_force_once_v1', false);
+  if(once){ AT.force = true; AT.forced = []; }
   const { doc, collection, writeBatch, serverTimestamp } = AT.fs;
   try{
     const byId = new Map(AT.students.map(s => [s.id, s]));
@@ -4804,9 +4806,12 @@ async function atSync(){
       const sb = atNormBelt(s.belt), rb = r.current.type === 'invalid' ? '' : peFormatBelt(r.current);
       if(sb !== rb){
         const peChanged = rb !== (base.belt || ''), fsChanged = sb !== (base.belt || '');
+        if(AT.force){ if(rb){ AT.forced.push({ id: s.id, name: sn, was: sb, now: rb }); upd.belt = rb; upd.beltManual = false; upd.beltAt = now; r.beltAt = now; } }
+        else {
         const fsWins = !!sb && fsChanged && (!rb || (s.beltAt || 0) > (r.beltAt || 0) || (!peChanged && !r.beltAt));   // 빈 띠는 이기지 않음 · 출결 띠가 더 나중에 바뀐 것일 때만 출결 것
         if(fsWins){ if(sb){ r.current = peParseBeltString(sb); r.beltAt = s.beltAt || now; pulled++; } }
         else if(rb){ upd.belt = rb; upd.beltManual = false; upd.beltAt = now; r.beltAt = now; }
+        }
       }
       // 줄넘기 급 (출결 jumpGrade ↔ 통합관리 rope · 한쪽만 바뀌면 그쪽 것, 둘 다 바뀌면 출결 것 · 빈 값은 이기지 않음)
       const sr = String(s.jumpGrade || '').trim(), rr = r.rope || '', rbase = base.rope || '';
@@ -4827,10 +4832,11 @@ async function atSync(){
     AT.students.filter(s => (s.status || 'ACTIVE') !== 'LEFT' && !(s.staff === true || /^(관장|부관장|사범|코치)$/.test(String(s.grade || '').trim())) && !linked.has(s.id) && !skip.has(s.id) && String(s.name || '').trim())
       .forEach(s => { peRoster.push(atNewPe(s)); pulled++; });
     if(writes) await batch.commit();
+    if(once){ atSet('tkd_attend_force_once_v1', false); const fl = AT.forced || []; if(fl.length){ const keep = atGet('tkd_attend_force_backup_v1', []); keep.push({ at: now, list: fl }); atSet('tkd_attend_force_backup_v1', keep.slice(-10)); } AT.lastForced = fl; }
     if(pulled || writes){ atSaving = true; peSave(); atSaving = false; try{ peRender(); }catch(e){} }
     atStatus(`✔ 출결 앱과 연결됨 · ${new Date().toLocaleTimeString('ko-KR', { hour:'numeric', minute:'2-digit' })} 맞춤` + (pulled ? ` · 받은 변경 ${pulled}` : '') + (writes ? ` · 보낸 변경 ${writes}` : ''));
   }catch(e){ atStatus('⚠ 맞추다가 문제: ' + (e.code || e.message)); }
-  finally{ AT.busy = false; }
+  finally{ AT.busy = false; if(once) AT.force = false; }
 }
 
 /* 통합관리에서 저장할 때마다 출결로 / 통합관리에서 삭제 → 출결 퇴관 */
@@ -4853,6 +4859,18 @@ async function atSync(){
   };
 })();
 
+/* 12/11 통합관리 띠가 맞을 때: 서로 다른 띠를 전부 통합관리 것으로 출결에 올려요 (바꾸기 전 출결 띠는 따로 남겨 둬요) */
+async function atForcePe(silent){
+  if(!AT.user || !AT.ready){ showToast('출결 앱과 연결된 뒤에 할 수 있어요'); return null; }
+  if(!silent && !confirm('띠가 서로 다른 원생을 전부 통합관리 띠로 출결에 올릴까요?\n(바꾸기 전 출결 띠는 따로 남겨 둬요)')) return null;
+  for(let i = 0; i < 50 && AT.busy; i++) await new Promise(r => setTimeout(r, 200));
+  AT.force = true; AT.forced = [];
+  try{ await atSync(); } finally { AT.force = false; }
+  const list = AT.forced || [];
+  if(list.length){ const keep = atGet('tkd_attend_force_backup_v1', []); keep.push({ at: Date.now(), list }); atSet('tkd_attend_force_backup_v1', keep.slice(-10)); }
+  showToast(list.length ? `출결 띠 ${list.length}명을 통합관리 띠로 맞췄어요` : '띠가 다른 원생이 없어요 (이미 같아요)');
+  return list;
+}
 function atToggle(){ const el = document.getElementById('at-set'); if(el) el.style.display = el.style.display === 'none' ? 'block' : 'none'; }
 async function atLogin(){
   const code = document.getElementById('at-code').value.trim();
@@ -5215,6 +5233,7 @@ async function rpcPrint(){
 }
 
 try{ if(typeof rpRender==='function') rpRender(); }catch(e){}
+try{ peRender(); }catch(e){}   // 줄넘기 부분까지 다 읽은 뒤 한 번 더 (원생 설정의 줄넘기 칸)
 </script>
 <script src="https://yujongho0714.github.io/allinone/back-guard.js" defer></script>
 <script>
