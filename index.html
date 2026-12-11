@@ -4773,10 +4773,35 @@ async function atSync(){
     const skip = new Set(atGet(AT_SKIP_KEY, []));
     const batch = writeBatch(AT.db); let writes = 0, pulled = 0, removed = [];
     const now = Date.now(), month = atMonth();
+    /* 12/11 연결 표시(sid)가 없는 줄은 출결에 새로 만들기 전에, 먼저 같은 이름 원생과 다시 이어요.
+       (명단을 클라우드 · 백업에서 다시 받으면 연결 표시가 빠질 수 있는데, 그대로 두면 원생이 통째로 두 번 생겨요)
+       그래도 새로 만들 원생이 5명을 넘으면 뭔가 잘못된 것으로 보고 만들지 않아요. */
+    {
+      const taken = new Set(peRoster.map(r => r && r.sid).filter(Boolean));
+      const free = AT.students.filter(s => (s.status || 'ACTIVE') !== 'LEFT' && !taken.has(s.id));
+      peRoster.forEach(r => {
+        if(!r || r.sid || r.noSync || !r.current) return;
+        let c = free.filter(s => !taken.has(s.id) && String(s.name || '').trim() === String(r.name || '').trim());
+        if(c.length > 1){ const k = atCat(r.grade); const h = c.filter(s => atCat(atToPe(s)) === k); if(h.length === 1) c = h; }
+        if(c.length !== 1) return;
+        const s = c[0]; taken.add(s.id); r.sid = s.id;
+        const fb = atNormBelt(s.belt), sr = String(s.jumpGrade || '').trim();
+        if(r.current.type === 'invalid' && fb) r.current = peParseBeltString(fb);
+        if(!r.rope && sr) r.rope = sr;
+        r.sync = { name: String(r.name || '').trim(), grade: r.grade || '', belt: fb, rope: sr };
+        pulled++;
+      });
+    }
+    const allNames = new Set(AT.students.map(s => String(s.name || '').trim()));
+    const toMake = peRoster.filter(r => r && !r.sid && !r.noSync && r.current);
+    const makeOk = toMake.length <= 5;
+    let held = 0;
     for(const r of [...peRoster]){
       if(!r || r.noSync || !r.current) continue;
       atFixBeltAt(r);
       if(!r.sid){
+        // 같은 이름이 출결에 이미 있는데 누구인지 못 가렸거나, 한꺼번에 너무 많으면 만들지 않고 둬요
+        if(!makeOk || allNames.has(String(r.name || '').trim())){ held++; continue; }
         // 통합관리에서 새로 추가한 원생 → 출결에 추가
         const ref = doc(collection(AT.db, 'students'));
         const pb = peFormatBelt(r.current), age = atAgeOf(r.grade);
@@ -4834,7 +4859,7 @@ async function atSync(){
     if(writes) await batch.commit();
     if(once){ atSet('tkd_attend_force_once_v1', false); const fl = AT.forced || []; if(fl.length){ const keep = atGet('tkd_attend_force_backup_v1', []); keep.push({ at: now, list: fl }); atSet('tkd_attend_force_backup_v1', keep.slice(-10)); } AT.lastForced = fl; }
     if(pulled || writes){ atSaving = true; peSave(); atSaving = false; try{ peRender(); }catch(e){} }
-    atStatus(`✔ 출결 앱과 연결됨 · ${new Date().toLocaleTimeString('ko-KR', { hour:'numeric', minute:'2-digit' })} 맞춤` + (pulled ? ` · 받은 변경 ${pulled}` : '') + (writes ? ` · 보낸 변경 ${writes}` : ''));
+    atStatus(`✔ 출결 앱과 연결됨 · ${new Date().toLocaleTimeString('ko-KR', { hour:'numeric', minute:'2-digit' })} 맞춤` + (pulled ? ` · 받은 변경 ${pulled}` : '') + (writes ? ` · 보낸 변경 ${writes}` : '') + (held ? ` · ⚠ 출결과 못 이은 원생 ${held}명 (출결에 새로 만들지 않고 뒀어요)` : ''));
   }catch(e){ atStatus('⚠ 맞추다가 문제: ' + (e.code || e.message)); }
   finally{ AT.busy = false; if(once) AT.force = false; }
 }
