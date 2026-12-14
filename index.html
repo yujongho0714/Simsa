@@ -4861,7 +4861,34 @@ async function atSync(){
     if(pulled || writes){ atSaving = true; peSave(); atSaving = false; try{ peRender(); }catch(e){} }
     atStatus(`✔ 출결 앱과 연결됨 · ${new Date().toLocaleTimeString('ko-KR', { hour:'numeric', minute:'2-digit' })} 맞춤` + (pulled ? ` · 받은 변경 ${pulled}` : '') + (writes ? ` · 보낸 변경 ${writes}` : '') + (held ? ` · ⚠ 출결과 못 이은 원생 ${held}명 (출결에 새로 만들지 않고 뒀어요)` : ''));
   }catch(e){ atStatus('⚠ 맞추다가 문제: ' + (e.code || e.message)); }
-  finally{ AT.busy = false; if(once) AT.force = false; }
+  finally{ AT.busy = false; if(once) AT.force = false; setTimeout(atExamLog, 1500); }
+}
+
+/* 12/14 심사 기록: '심사 완료 처리'한 결과(합격·미응심, 전후 띠)를 출결 원생 정보에 달별로 남겨요
+   → 무비앱 영상 심사 기록과 한 곳에 모여서 '심사 기록' 화면 · 심사발표에서 같이 봐요
+   students/{id}.exams['2026-11'].tkd = {res, from, to, at, src:'심사관리'} · 이미 기록이 있으면(영상 심사 등) 건드리지 않아요 */
+let atExamBusy = false;
+async function atExamLog(){
+  if(atExamBusy || !AT.ready || !AT.user || !Array.isArray(peHistory) || !peHistory.length) return;
+  atExamBusy = true;
+  try{
+    const sidOf = new Map(); (peRoster || []).forEach(r => { if(r && r.sid) sidOf.set(String(r.name || '').trim(), r.sid); });
+    const byId = new Map(AT.students.map(s => [s.id, s]));
+    let n = 0;
+    for(const h of peHistory){
+      if(!h || !/^\d{4}-\d{2}$/.test(h.month || '')) continue;
+      const put = async (name, val) => {
+        const sid = sidOf.get(String(name || '').trim()); if(!sid) return;
+        const s = byId.get(sid); if(!s) return;
+        if((((s.exams || {})[h.month]) || {}).tkd) return;
+        await AT.fs.setDoc(AT.fs.doc(AT.db, 'students', sid), { exams: { [h.month]: { tkd: val } } }, { merge: true }); n++;
+      };
+      for(const c of (h.changes || [])) await put(c.name, { res: '합격', from: peBeltLabel(c.before), to: peBeltLabel(c.after), at: h.doneAt || Date.now(), src: '심사관리' });
+      for(const a of (h.absent || [])) await put(a.name, { res: '미응심', from: peBeltLabel(a.belt), to: peBeltLabel(a.belt), at: h.doneAt || Date.now(), src: '심사관리' });
+    }
+    if(n) showToast(`심사 기록 ${n}건을 출결에 남겼어요 (심사 기록 화면에서 볼 수 있어요)`);
+  }catch(e){ console.warn('exam log', e); }
+  finally{ atExamBusy = false; }
 }
 
 /* 통합관리에서 저장할 때마다 출결로 / 통합관리에서 삭제 → 출결 퇴관 */
