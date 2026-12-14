@@ -3761,6 +3761,17 @@ function peGetIssueItems(month){
   } else if(month === cur){
     peRoster.forEach(r => { if(r.pass && r.current.type !== 'invalid' && !isGateStep(r.current)) src.push({ name:r.name, before:r.current, after:peNextBelt(r.current) }); });
   }
+  /* 12/14 무비앱 영상 심사 · 명단 합격 처리로 올라간 아이도 띠 지급 목록에 (출결 원생 정보의 달별 심사 기록) */
+  try{
+    const have = new Set(src.map(x => String(x.name).trim()));
+    (AT.students || []).forEach(st => {
+      const rec = ((st.exams || {})[month] || {}).tkd; if(!rec || rec.res !== '합격' || rec.src === '심사관리') return;
+      const nm = String(st.name || '').trim(); if(!nm || have.has(nm)) return;
+      const b = peParseBeltString(rec.from), a = peParseBeltString(rec.to);
+      if(b.type === 'invalid' || a.type === 'invalid') return;
+      have.add(nm); src.push({ name: nm, grade: '', before: b, after: a });
+    });
+  }catch(e){ console.warn('exam rec belt', e); }
   const out = [];
   src.forEach(x => {
     if(x.before.type !== 'color' || x.after.type === 'invalid') return;
@@ -4684,6 +4695,7 @@ function atListen(){
   atUnsub = onSnapshot(collection(AT.db, 'students'), snap => {
     AT.students = snap.docs.map(d => ({ id: d.id, ...d.data() }));
     AT.ready = true;
+    try{ if(typeof bcRender === 'function' && document.getElementById('bc-list')) bcRender(); }catch(e){}   // 12/14 무비앱 합격도 띠 체크에 바로
     if(!atGet(AT_LINKED_KEY, false)) atFirstLink(); else atSchedule();
   }, e => atStatus('⚠ 출결 데이터를 못 읽었어요: ' + (e.code || e.message)));
 }
