@@ -4805,8 +4805,11 @@ async function atSync(){
         if(c.length !== 1) return;
         const s = c[0]; taken.add(s.id); r.sid = s.id;
         const fb = atNormBelt(s.belt), sr = String(s.jumpGrade || '').trim();
-        if(r.current.type === 'invalid' && fb) r.current = peParseBeltString(fb);
-        if(!r.rope && sr) r.rope = sr;
+        // 12/14 다시 이을 때 띠는 '더 나중에 바뀐 쪽'을 따라요. 이 기기 명단이 오래된 것이면(바뀐 때 기록이 없거나 더 옛날) 출결 띠를 받아요.
+        // (전에는 오래된 기기의 옛 띠가 출결을 덮어써서 승급한 띠가 도로 내려갔어요)
+        atFixBeltAt(r);
+        if(fb && (r.current.type === 'invalid' || !(r.beltAt > (s.beltAt || 0)))){ r.current = peParseBeltString(fb); r.beltAt = s.beltAt || now; }
+        if(sr && (!r.rope || !(r.ropeAt > (s.jumpAt || 0)))) r.rope = sr;
         r.sync = { name: String(r.name || '').trim(), grade: r.grade || '', belt: fb, rope: sr };
         pulled++;
       });
@@ -4942,7 +4945,14 @@ async function atExamLog(){
 /* 12/11 통합관리 띠가 맞을 때: 서로 다른 띠를 전부 통합관리 것으로 출결에 올려요 (바꾸기 전 출결 띠는 따로 남겨 둬요) */
 async function atForcePe(silent){
   if(!AT.user || !AT.ready){ showToast('출결 앱과 연결된 뒤에 할 수 있어요'); return null; }
-  if(!silent && !confirm('띠가 서로 다른 원생을 전부 통합관리 띠로 출결에 올릴까요?\n(바꾸기 전 출결 띠는 따로 남겨 둬요)')) return null;
+  if(!silent){
+    const by = new Map(AT.students.map(s => [s.id, s]));
+    const df = (peRoster || []).filter(r => { const s = r && r.sid && by.get(r.sid); return s && r.current && r.current.type !== 'invalid' && atNormBelt(s.belt) !== peFormatBelt(r.current); });
+    if(!df.length){ showToast('띠가 다른 원생이 없어요 (이미 같아요)'); return []; }
+    const hasNew = (peHistory || []).some(h => (h.doneAt || 0) > Date.now() - 60 * 864e5);
+    if(!confirm(`출결 띠를 이 기기의 통합관리 띠로 바꿔요. ${df.length}명이 바뀌어요.\n\n${df.slice(0, 8).map(r => `${r.name}: 출결 ${atNormBelt(by.get(r.sid).belt) || '없음'} → ${peFormatBelt(r.current)}`).join('\n')}${df.length > 8 ? '\n…' : ''}\n\n이 기기의 띠가 최신일 때만 눌러 주세요.${hasNew ? '' : '\n⚠ 이 기기에는 최근 두 달 승급 기록이 없어요. 오래된 명단일 수 있어요.'}`)) return null;
+    if(df.length > 15 && !confirm(`정말 ${df.length}명의 출결 띠를 바꿀까요?`)) return null;
+  }
   for(let i = 0; i < 50 && AT.busy; i++) await new Promise(r => setTimeout(r, 200));
   AT.force = true; AT.forced = [];
   try{ await atSync(); } finally { AT.force = false; }
