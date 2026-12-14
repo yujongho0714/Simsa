@@ -2805,10 +2805,17 @@ function gkComplete(){
   const lines = passers.map(x => `${x.r.name}  ${peFormatBelt(x.r.current)} → ${peFormatBelt(peNextBelt(x.r.current))}`).join('\n');
   const qWarn = GK_QUARTERS.includes(parseInt(month.split('-')[1], 10)) ? '' : '\n\n⚠ 국기원 심사는 보통 3·6·9·12월에만 있어요. 이 달이 맞는지 확인해주세요.';
   if(!confirm(`${peMonthLabel(month)} 국기원심사 합격 ${passers.length}명을 승급 처리할까요?\n\n${lines}${qWarn}`)) return;
-  let date = gkDateOf(month) || (gkToday().slice(0, 7) === month ? gkToday() : `${month}-01`);
-  const got = prompt('명예의 전당에 넣을 심사 날짜를 확인해 주세요 (예: 2026-12-12)', date);
-  if(got === null) return;
-  if(/^\d{4}-\d{2}-\d{2}$/.test(got.trim())) date = got.trim();
+  const date0 = gkDateOf(month) || (gkToday().slice(0, 7) === month ? gkToday() : '');
+  peOpenModal('국기원 심사일자를 기록하세요', `<div class="field"><label>국기원 심사 본 날 (명예의 전당에 들어가요)</label><input type="date" id="gk-day-in" value="${date0}"></div><div class="sub" style="margin-top:6px">2품 1급 합격은 3품, 3품 1급 합격은 4품 명예의 전당이 만들어져요.</div>`,
+    `<button class="btn ok" onclick="gkCompleteGo('${month}')">✅ 합격 처리</button><button class="btn ghost small" onclick="peCloseModal()">취소</button>`);
+}
+function gkCompleteGo(month){
+  const v = ((document.getElementById('gk-day-in') || {}).value || '').trim();
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(v)){ alert('국기원 심사일자를 기록하세요.'); return; }
+  const date = v;
+  const passers = gkList().filter(x => x.r.gpass);
+  if(!passers.length){ peCloseModal(); return; }
+  peCloseModal();
   peSnapshot(`${peMonthLabel(month)} 국기원심사 완료 처리`);
   const rows = peApplyPromotions(month, passers.map(x => ({ name:x.r.name, before:null, after:null, band:'', grade:x.r.grade || '', guk:true })));
   const rec = peHistory.find(h => h.month === month);
@@ -4895,8 +4902,17 @@ async function atExamLog(){
         if((((s.exams || {})[h.month]) || {}).tkd) return;
         await AT.fs.setDoc(AT.fs.doc(AT.db, 'students', sid), { exams: { [h.month]: { tkd: val } } }, { merge: true }); n++;
       };
-      for(const c of (h.changes || [])) await put(c.name, { res: '합격', from: peBeltLabel(c.before), to: peBeltLabel(c.after), at: h.doneAt || Date.now(), src: '심사관리' });
+      for(const c of (h.changes || [])) await put(c.name, { res: '합격', from: peBeltLabel(c.before), to: peBeltLabel(c.after), at: h.doneAt || Date.now(), src: c.kind === 'guk' ? '국기원 심사' : '심사관리', ...(c.kind === 'guk' && (h.gukDate || h.hofDate) ? { day: h.gukDate || h.hofDate } : {}) });
       for(const a of (h.absent || [])) await put(a.name, { res: '미응심', from: peBeltLabel(a.belt), to: peBeltLabel(a.belt), at: h.doneAt || Date.now(), src: '심사관리' });
+    }
+    // 12/14 줄넘기(일반 · 주니어 로프마스터) 심사 기록도
+    for(const h of (typeof rpHist !== 'undefined' && Array.isArray(rpHist) ? rpHist : [])){
+      const mk = h.month || String(h.date || '').slice(0, 7); if(!/^\d{4}-\d{2}$/.test(mk)) continue;
+      for(const c of (h.changes || [])){
+        const sid = sidOf.get(String(c.name || '').trim()); if(!sid) continue;
+        const st = byId.get(sid); if(!st || (((st.exams || {})[mk]) || {}).jump) continue;
+        await AT.fs.setDoc(AT.fs.doc(AT.db, 'students', sid), { exams: { [mk]: { jump: { res: '합격', from: c.before || '', to: c.after || '', at: h.doneAt || Date.now(), src: h.kind === 'gate' ? '통합관리 주니어 심사' : '통합관리 줄넘기', day: h.date || '' } } } }, { merge: true }); n++;
+      }
     }
     if(n) showToast(`심사 기록 ${n}건을 출결에 남겼어요 (심사 기록 화면에서 볼 수 있어요)`);
   }catch(e){ console.warn('exam log', e); }
@@ -5052,7 +5068,10 @@ function rpRender(){
 function rpComplete(kind){
   const di = document.getElementById('rp-date');
   const date = ((di && di.value) || '').trim();
-  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)){ showToast('줄넘기 심사 날짜를 먼저 골라주세요.'); return; }
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)){
+    if(kind === 'gate'){ peOpenModal('주니어 심사일자를 기록하세요', `<div class="field"><label>주니어(로프마스터) 심사 본 날 (급수증에 들어가요)</label><input type="date" id="rp-day-in"></div>`,
+      `<button class="btn ok" onclick="(function(){const v=document.getElementById('rp-day-in').value;if(!v){alert('주니어 심사일자를 기록하세요.');return;}rpDateSet(v);const di=document.getElementById('rp-date');if(di)di.value=v;peCloseModal();rpComplete('gate');})()">✅ 합격 처리</button><button class="btn ghost small" onclick="peCloseModal()">취소</button>`); return; }
+    showToast('줄넘기 심사 날짜를 먼저 골라주세요.'); return; }
   const list = rpList(kind).filter(x => x.r.rpass && rpNext(x.r.rope));
   if(!list.length){ showToast('합격 체크한 친구가 없어요.'); return; }
   const label = kind === 'gate' ? '로프마스터 심사' : '일반 줄넘기 심사';
@@ -5355,7 +5374,7 @@ function bkFindRec(changes, r){
 function bkBuild(month){
   const bCh = [].concat(...peHistory.filter(h => h.month === month).map(h => h.changes || []));
   const rCh = [].concat(...rpHist.filter(h => h.month === month || (h.date && h.date.slice(0, 7) === month)).map(h => h.changes || []));
-  const belt = [], rope = [], skip = [];
+  const belt = [], rope = [], skip = [], guk = [], jr = [];   // 12/14 guk: 국기원 대상 · jr: 줄넘기 주니어(로프마스터) 대상 → 심사일자 넣으면 같이 합격 처리
   // 12/7 명단 → 원생 짝짓기 (같은 이름이 여럿이면 지금 급이 같은 원생 → 남은 원생)
   const LO = new Map(); const used = new Set();
   const L = month === '2026-11' ? bkRopeList() : [];
@@ -5372,7 +5391,7 @@ function bkBuild(month){
     else if(bc && bAfter && peSameBelt(r.current, bAfter)) skip.push({ r, why: `이번 회차 이미 승급 (${peFormatBelt(bAfter)})` });
     else if(bc && bAfter && bBefore && peSameBelt(r.current, bBefore))
       belt.push({ idx, r, on: true, from: r.current, to: bAfter, redo: true });   // 기록은 있는데 띠가 원래대로 돌아가 있음 → 다시 올림
-    else if(isGateStep(r.current)) skip.push({ r, why: `국기원 대상 (${peFormatBelt(r.current)})` });
+    else if(isGateStep(r.current)) guk.push({ idx, r, on: false, from: r.current, to: peNextBelt(r.current) });
     else if(bc) belt.push({ idx, r, on: false, from: r.current, to: peNextBelt(r.current), note: `기록: ${peLabelSafe(bBefore)}→${peLabelSafe(bAfter)}, 지금 ${peFormatBelt(r.current)} · 확인 후 체크` });
     else belt.push({ idx, r, on: true, from: r.current, to: peNextBelt(r.current) });
     // 줄넘기
@@ -5385,6 +5404,7 @@ function bkBuild(month){
       rope.push({ idx, r, on: true, from: r.rope || '', base: g, to: nx, list: true }); return;
     }
     if(rc && r.rope === rc.after) skip.push({ r, why: `이번 회차 줄넘기 이미 승급 (${rc.after})` });
+    else if(RP_GATE.includes(r.rope) && rpNext(r.rope)) jr.push({ idx, r, on: false, from: r.rope, to: rpNext(r.rope) });
     else if(rc && r.rope === rc.before && rc.after) rope.push({ idx, r, on: true, from: r.rope, to: rc.after, redo: true });
     else if(RP_ORDER.includes(r.rope) && !RP_GATE.includes(r.rope) && r.rope !== RP_TOP && rpNext(r.rope)){
       const since = Date.parse(month + '-01T00:00:00+09:00'), at = +r.ropeAt || 0;
@@ -5394,7 +5414,7 @@ function bkBuild(month){
       else rope.push({ idx, r, on: true, from: r.rope, to: rpNext(r.rope) });
     }
   });
-  return { belt, rope, skip };
+  return { belt, rope, skip, guk, jr };
 }
 function peLabelSafe(b){ return b && b.type !== 'invalid' ? peFormatBelt(b) : '?'; }
 /* 띠를 새로 줘야 하는 경우: 색띠 → 다음 색띠 (품 안에서 급만 바뀌면 띠 그대로) */
@@ -5403,10 +5423,10 @@ function bkOpen(){
   const mi = document.getElementById('pr-examMonth');
   const month = BK_DEFAULT_MONTH || (mi && mi.value) || nowMonthStr();
   const di = document.getElementById('rp-date');
-  bkState = Object.assign({ month, date: month === '2026-11' ? '2026-12-07' : ((di && di.value) || rpDateGet()) }, bkBuild(month));   // 11월 회차 줄넘기 심사일 = 12/7
+  bkState = Object.assign({ month, date: month === '2026-11' ? '2026-12-07' : ((di && di.value) || rpDateGet()), gdate: '', jdate: '' }, bkBuild(month));   // 11월 회차 줄넘기 심사일 = 12/7
   bkDraw();
 }
-function bkSetMonth(m){ if(!/^\d{4}-\d{2}$/.test(m || '')) return; bkState = Object.assign({ month: m, date: bkState.date }, bkBuild(m)); bkDraw(); }
+function bkSetMonth(m){ if(!/^\d{4}-\d{2}$/.test(m || '')) return; bkState = Object.assign({ month: m, date: bkState.date, gdate: bkState.gdate || '', jdate: bkState.jdate || '' }, bkBuild(m)); bkDraw(); }
 function bkToggle(kind, i, v){ if(bkState && bkState[kind][i]){ bkState[kind][i].on = !!v; bkDrawCounts(); } }
 function bkAll(kind, v){ if(!bkState) return; bkState[kind].forEach(x => x.on = v); bkDraw(); }
 function bkCountsHtml(){
@@ -5417,14 +5437,21 @@ function bkCountsHtml(){
 }
 function bkDrawCounts(){
   const el = document.getElementById('bk-counts'); if(el) el.innerHTML = bkCountsHtml();
-  const b = bkState.belt.filter(x => x.on).length, r = bkState.rope.filter(x => x.on).length;
-  const go = document.getElementById('bk-go'); if(go){ go.textContent = `✅ 승급 처리 (띠 ${b}명 · 줄넘기 ${r}명)`; go.disabled = !(b + r); }
+  const b = bkState.belt.filter(x => x.on).length, r = bkState.rope.filter(x => x.on).length, g = (bkState.guk || []).filter(x => x.on).length, j = (bkState.jr || []).filter(x => x.on).length;
+  const go = document.getElementById('bk-go'); if(go){ go.textContent = `✅ 승급 처리 (띠 ${b}명 · 줄넘기 ${r}명${g ? ' · 국기원 ' + g + '명' : ''}${j ? ' · 주니어 ' + j + '명' : ''})`; go.disabled = !(b + r + g + j); }
 }
 function bkDraw(){
   const S = bkState; const label = peMonthLabel(S.month);
   const row = (kind, x, i, txt) => `<label class="pr-check-chip ${x.on ? 'on' : ''}" style="display:flex;align-items:center;gap:8px;margin-bottom:5px;cursor:pointer"><input type="checkbox" ${x.on ? 'checked' : ''} onchange="bkToggle('${kind}',${i},this.checked);this.parentNode.classList.toggle('on',this.checked)"><span style="flex:1"><b>${escapeHtml(x.r.name)}</b>${x.r.grade ? ` <small style="color:var(--sub)">${escapeHtml(x.r.grade)}</small>` : ''}</span><span>${txt}</span></label>`;
   const beltRows = S.belt.map((x, i) => row('belt', x, i, `${escapeHtml(peFormatBelt(x.from))} → <b>${escapeHtml(peFormatBelt(x.to))}</b>${bkNeedsBelt(x) ? '' : ' <small style="color:var(--sub)">(띠 그대로)</small>'}${x.redo ? ' <small style="color:#b45309">(11월 기록은 있는데 안 올라가 있었음)</small>'.replace('11월', peMonthLabel(S.month)) : ''}${x.note ? `<br><small style="color:#b45309">${escapeHtml(x.note)}</small>` : ''}`)).join('');
   const ropeRows = S.rope.map((x, i) => row('rope', x, i, `${x.list ? `<small style="color:#1d4ed8">12/7 명단 ${escapeHtml(x.base || x.to)}</small> ` : ''}${escapeHtml(x.base || x.from || '없음')} → <b>${escapeHtml(x.to)}</b>${x.redo ? ' <small style="color:#b45309">(기록은 있는데 안 올라가 있었음)</small>' : ''}${x.note ? `<br><small style="color:#b45309">${escapeHtml(x.note)}</small>` : ''}`)).join('');
+  // 12/14 국기원 대상(빨검띠 · 1품 1급 · 2품 1급 · 3품 1급) · 줄넘기 주니어 대상(1급 · 주니어3급 · 주니어2급): 심사일자를 넣어야 합격 처리돼요
+  const gukRows = (S.guk || []).map((x, i) => row('guk', x, i, `${escapeHtml(peFormatBelt(x.from))} → <b>${escapeHtml(peFormatBelt(x.to))}</b>${x.to.type === 'poom' && x.from.type === 'poom' ? ` <small style="color:#b45309">(${x.to.poom}품 명예의 전당)</small>` : x.to.type === 'poom' ? ' <small style="color:#b45309">(1품 명예의 전당)</small>' : ''}`)).join('');
+  const jrRows = (S.jr || []).map((x, i) => row('jr', x, i, `${escapeHtml(x.from)} → <b>${escapeHtml(x.to)}</b>`)).join('');
+  const gukHtml = (S.guk || []).length ? `<details ${S.guk.some(x => x.on) ? 'open' : ''} style="margin-top:10px"><summary style="cursor:pointer;font-weight:900;margin-bottom:6px">국기원 대상 ${S.guk.length}명 <button class="btn small ghost" onclick="event.preventDefault();bkAll('guk',true)">전체 선택</button> <button class="btn small ghost" onclick="event.preventDefault();bkAll('guk',false)">전체 해제</button></summary>
+      <div class="field" style="margin:0 0 8px"><label style="color:var(--accent);font-weight:800">국기원 심사일자를 기록하세요</label><input type="date" value="${S.gdate || ''}" onchange="bkState.gdate=this.value"></div>${gukRows}</details>` : '';
+  const jrHtml = (S.jr || []).length ? `<details ${S.jr.some(x => x.on) ? 'open' : ''} style="margin-top:10px"><summary style="cursor:pointer;font-weight:900;margin-bottom:6px">줄넘기 주니어 대상 ${S.jr.length}명 <button class="btn small ghost" onclick="event.preventDefault();bkAll('jr',true)">전체 선택</button> <button class="btn small ghost" onclick="event.preventDefault();bkAll('jr',false)">전체 해제</button></summary>
+      <div class="field" style="margin:0 0 8px"><label style="color:var(--accent);font-weight:800">주니어 심사일자를 기록하세요</label><input type="date" value="${S.jdate || ''}" onchange="bkState.jdate=this.value"></div>${jrRows}</details>` : '';
   const skipHtml = S.skip.length ? `<details style="margin-top:10px"><summary style="cursor:pointer;font-weight:800">안 올라가는 원생 ${S.skip.length}건 (국기원 대상 · 띠 미입력 · 이미 올라가 있음)</summary><div class="sub" style="margin-top:6px">${S.skip.map(s => `${escapeHtml(s.r.name)} · ${escapeHtml(s.why)}`).join('<br>')}</div></details>` : '';
   peOpenModal('🥋 전체 승급 한 번에',
     `<div class="row-inline" style="gap:10px;flex-wrap:wrap">
@@ -5435,14 +5462,18 @@ function bkDraw(){
      <div id="bk-counts" class="card" style="margin:0 0 10px;padding:10px 12px">${bkCountsHtml()}</div>
      <details open><summary style="cursor:pointer;font-weight:900;margin-bottom:6px">🥋 태권도 띠 ${S.belt.length}명 <button class="btn small ghost" onclick="event.preventDefault();bkAll('belt',true)">전체 선택</button> <button class="btn small ghost" onclick="event.preventDefault();bkAll('belt',false)">전체 해제</button></summary>${beltRows || '<div class="sub">올릴 원생이 없어요</div>'}</details>
      <details open style="margin-top:10px"><summary style="cursor:pointer;font-weight:900;margin-bottom:6px">🪢 줄넘기 ${S.rope.length}명 <button class="btn small ghost" onclick="event.preventDefault();bkAll('rope',true)">전체 선택</button> <button class="btn small ghost" onclick="event.preventDefault();bkAll('rope',false)">전체 해제</button></summary>${ropeRows || '<div class="sub">올릴 원생이 없어요</div>'}</details>
+     ${gukHtml}${jrHtml}
      ${skipHtml}`,
     `<button class="btn ok" id="bk-go" onclick="bkApply()">✅ 승급 처리</button><button class="btn ghost small" onclick="peCloseModal()">닫기</button>`);
   bkDrawCounts();
 }
 function bkApply(){
   const S = bkState; if(!S) return;
-  const belts = S.belt.filter(x => x.on), ropes = S.rope.filter(x => x.on);
-  if(!belts.length && !ropes.length){ showToast('승급할 원생을 골라 주세요.'); return; }
+  const belts = S.belt.filter(x => x.on), ropes = S.rope.filter(x => x.on), guks = (S.guk || []).filter(x => x.on), jrs = (S.jr || []).filter(x => x.on);
+  if(!belts.length && !ropes.length && !guks.length && !jrs.length){ showToast('승급할 원생을 골라 주세요.'); return; }
+  if(guks.length && !/^\d{4}-\d{2}-\d{2}$/.test(S.gdate || '')){ alert('국기원 심사일자를 기록하세요.\n(국기원 대상 칸 위에서 년 · 월 · 일을 골라 주세요)'); return; }
+  if(jrs.length && !/^\d{4}-\d{2}-\d{2}$/.test(S.jdate || '')){ alert('주니어 심사일자를 기록하세요.\n(줄넘기 주니어 대상 칸 위에서 년 · 월 · 일을 골라 주세요)'); return; }
+  if(!belts.length && !ropes.length){ bkApplyGate(S, guks, jrs, true); return; }
   if(ropes.length && !/^\d{4}-\d{2}-\d{2}$/.test(S.date || '')){ showToast('줄넘기 심사 날짜를 골라 주세요.'); return; }
   if(!confirm(`${peMonthLabel(S.month)} 심사로 승급 처리할까요?\n\n태권도 띠 ${belts.length}명 → 다음 띠\n줄넘기 ${ropes.length}명 → 한 급 위\n\n(잘못했으면 '전체 승급 되돌리기'로 하기 전으로 돌아가요)`)) return;
   // 하기 전 상태 통째로 저장 (되돌리기용)
@@ -5470,9 +5501,38 @@ function bkApply(){
     if(rrec.changes.length){ rpHist.push(rrec); rpDateSet(S.date); const di = document.getElementById('rp-date'); if(di) di.value = S.date; }
   }
   peHistSave(); rpHistSave(); peSave(); try{ peRender(); }catch(e){}
+  const gate = bkApplyGate(S, guks, jrs, false);
   try{ peAutoBackup(); }catch(e){}
-  bkState = { month: S.month, date: S.date, beltRows, ropeRows };
+  bkState = { month: S.month, date: S.date, beltRows, ropeRows, gate };
   bkShowResult();
+}
+/* 12/14 국기원 · 주니어 합격 처리 (심사일자 기록) → 국기원은 명예의 전당까지 (1품 · 2품 1급→3품 · 3품 1급→4품) */
+function bkApplyGate(S, guks, jrs, alone){
+  const out = { gmonth: '', gnames: [], jnames: [] };
+  if(alone && !confirm(`합격 처리할까요?${guks.length ? `\n\n국기원 ${guks.length}명 · 심사일 ${S.gdate}\n` + guks.map(x => `${x.r.name} ${peFormatBelt(x.from)} → ${peFormatBelt(x.to)}`).join('\n') : ''}${jrs.length ? `\n\n주니어 ${jrs.length}명 · 심사일 ${S.jdate}\n` + jrs.map(x => `${x.r.name} ${x.from} → ${x.to}`).join('\n') : ''}`)) return out;
+  if(guks.length){
+    const month = S.gdate.slice(0, 7);
+    peSnapshot(`${peMonthLabel(month)} 국기원심사 합격 처리`);
+    guks.forEach(x => { x.r.gpass = true; });
+    peApplyPromotions(month, guks.filter(x => peSameBelt(x.r.current, x.from)).map(x => ({ name: x.r.name, before: null, after: null, band: '', grade: x.r.grade || '', guk: true })));
+    const rec = peHistory.find(h => h.month === month);
+    if(rec){ rec.hofDate = S.gdate; rec.gukDate = S.gdate; }
+    const [y, m] = month.split('-'); gkDates[y] = gkDates[y] || {}; gkDates[y][parseInt(m, 10)] = S.gdate; gkDatesSave();
+    peHistSave(); out.gmonth = month; out.gnames = guks.map(x => x.r.name);
+  }
+  if(jrs.length){
+    const rec = { date: S.jdate, kind: 'gate', month: S.jdate.slice(0, 7), doneAt: Date.now(), changes: [] };
+    jrs.forEach(x => { const p = x.r; if((p.rope || '') !== x.from) return; rec.changes.push({ name: p.name, grade: p.grade || '', before: x.from, after: x.to }); p.rope = x.to; p.ropeAt = Date.now(); p.rpass = false; });
+    if(rec.changes.length){ rpHist.push(rec); rpHistSave(); }
+    out.jnames = rec.changes.map(c => c.name);
+  }
+  peSave(); try{ peRender(); }catch(e){}
+  if(alone){
+    try{ peAutoBackup(); }catch(e){}
+    showToast(`합격 처리 완료${out.gnames.length ? ` · 국기원 ${out.gnames.length}명` : ''}${out.jnames.length ? ` · 주니어 ${out.jnames.length}명` : ''}`);
+    if(out.gmonth) hofOpen(out.gmonth); else peCloseModal();
+  }
+  return out;
 }
 function bkShowResult(){
   const S = bkState; if(!S || !S.beltRows) return;
@@ -5488,6 +5548,7 @@ function bkShowResult(){
      ${S.ropeRows.length ? `<div style="font-weight:900;margin-top:12px">🪢 줄넘기 ${S.ropeRows.length}명 · 심사일 ${escapeHtml(S.date)}</div><div class="sub">${S.ropeRows.map(r => `${escapeHtml(r.name)} ${escapeHtml(r.before)}→${escapeHtml(r.after)}`).join(', ')}</div>` : ''}`,
     `<button class="btn ok small" onclick="bkExcel()">📊 명단 · 띠 엑셀</button>
      <button class="btn small" onclick="peGoBeltTab('${S.month}')">🎽 띠 체크</button>
+     ${S.gate && S.gate.gmonth ? `<button class="btn small" onclick="hofOpen('${S.gate.gmonth}')">🏆 명예의 전당</button>` : ''}
      ${S.ropeRows.length ? `<button class="btn small" onclick="peCloseModal();rpcOpen()">📄 급수증</button>` : ''}
      <button class="btn ghost small" onclick="bkUndo()">↩ 되돌리기</button>
      <button class="btn ghost small" onclick="peCloseModal()">닫기</button>`);
