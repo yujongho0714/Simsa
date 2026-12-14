@@ -4691,7 +4691,7 @@ async function atConnect(cfg, email, pw){
   if(email && pw) await au.signInWithEmailAndPassword(auth, email, pw);
   return new Promise(res => au.onAuthStateChanged(auth, u => {
     AT.user = u;
-    if(u){ atListen(); atStatus('✔ 출결 앱과 연결됨 (' + (u.email || '') + ')'); } else atStatus('출결 앱 계정으로 로그인해 주세요');
+    if(u){ atListen(); atShareListen(); atStatus('✔ 출결 앱과 연결됨 (' + (u.email || '') + ')'); } else atStatus('출결 앱 계정으로 로그인해 주세요');
     res(!!u);
   }));
 }
@@ -4706,6 +4706,51 @@ function atListen(){
     if(!atGet(AT_LINKED_KEY, false)) atFirstLink(); else atSchedule();
   }, e => atStatus('⚠ 출결 데이터를 못 읽었어요: ' + (e.code || e.message)));
 }
+/* 12/14 승급 기록 · 띠 지급 체크를 출결 서버에도 같이 둬요 (config/simsaShare).
+   클라우드 저장(2223)에 로그인 안 된 기기도 출결(2118)만 연결돼 있으면 같은 승급 기록 · 띠 체크 명단이 보여요.
+   · 승급 기록: 달마다 '더 나중에 처리한 것'을 따름 (한쪽에만 있는 달은 서로 채움) · 되돌려서 없앤 달은 없앤 때를 남겨 다시 살아나지 않게
+   · 띠 지급 체크: 더 나중에 고친 쪽 것 (처음 한 번은 양쪽 체크를 합침) */
+const AT_SHARE_GONE = 'tkd_share_gone_v1', AT_SHARE_ISSUE_AT = 'tkd_share_issue_at_v1';
+let atShareUnsub = null, atShareT = null, atShareSeen = false, atShareMonths = null, atShareBusy = false;
+const atShareSig = () => JSON.stringify([peHistory.map(h => [h.month, h.doneAt || 0, (h.changes || []).length]), Object.keys(peBeltIssue).filter(k => peBeltIssue[k]).sort()]);
+function atShareListen(){
+  if(atShareUnsub) return;
+  const { doc, onSnapshot } = AT.fs;
+  atShareMonths = new Set(peHistory.map(h => h.month));
+  atShareUnsub = onSnapshot(doc(AT.db, 'config', 'simsaShare'), d => {
+    const before = atShareSig(); let changed = false;
+    if(d.exists()){
+      const x = d.data(); let rh = [], ri = {}, rg = x.gone || {};
+      try{ rh = JSON.parse(x.history || '[]'); }catch(e){} try{ ri = JSON.parse(x.issue || '{}'); }catch(e){}
+      const gone = { ...atGet(AT_SHARE_GONE, {}) }; Object.entries(rg).forEach(([m, at]) => { if(at > (gone[m] || 0)) gone[m] = at; }); atSet(AT_SHARE_GONE, gone);
+      // 없앤 달은 빼고
+      const keepL = peHistory.filter(h => !(gone[h.month] > (h.doneAt || 0))); if(keepL.length !== peHistory.length){ peHistory = keepL; changed = true; }
+      (Array.isArray(rh) ? rh : []).forEach(r => { if(!r || !r.month || !Array.isArray(r.changes) || gone[r.month] > (r.doneAt || 0)) return;
+        const i = peHistory.findIndex(h => h.month === r.month);
+        if(i < 0){ peHistory.push(r); changed = true; }
+        else if((r.doneAt || 0) > (peHistory[i].doneAt || 0)){ peHistory[i] = r; changed = true; } });
+      if(changed) peHistory.sort((a, b) => String(a.month).localeCompare(String(b.month)));
+      const la = +atGet(AT_SHARE_ISSUE_AT, 0) || 0, ra = +x.issueAt || 0;
+      if(ra > la){ if(JSON.stringify(peBeltIssue) !== JSON.stringify(ri)){ peBeltIssue = la ? ri : { ...peBeltIssue, ...ri }; changed = true; } atSet(AT_SHARE_ISSUE_AT, ra); }
+    }
+    atShareSeen = true; atShareMonths = new Set(peHistory.map(h => h.month));
+    if(changed){ atShareBusy = true; try{ localStorage.setItem(PE_HISTORY_KEY, JSON.stringify(peHistory)); localStorage.setItem(PE_ISSUE_KEY, JSON.stringify(peBeltIssue)); localStorage.setItem('tkd_last_save', String(Date.now())); }catch(e){} atShareBusy = false;
+      try{ peRender(); }catch(e){} try{ if(typeof bcRender === 'function') bcRender(); }catch(e){} }
+    // 서버보다 내 쪽에 더 있으면 올려요
+    let rs = ''; try{ const x = d.exists() ? d.data() : {}; rs = JSON.stringify([(JSON.parse(x.history || '[]') || []).map(h => [h.month, h.doneAt || 0, (h.changes || []).length]), Object.keys(JSON.parse(x.issue || '{}') || {}).filter(k => JSON.parse(x.issue || '{}')[k]).sort()]); }catch(e){}
+    if(rs !== atShareSig()) atSharePush();
+  }, () => {});
+}
+function atSharePush(){ clearTimeout(atShareT); atShareT = setTimeout(async () => {
+  if(!AT.user || !AT.fs || !atShareSeen) return;
+  try{ await AT.fs.setDoc(AT.fs.doc(AT.db, 'config', 'simsaShare'), { history: JSON.stringify(peHistory), issue: JSON.stringify(peBeltIssue), issueAt: +atGet(AT_SHARE_ISSUE_AT, 0) || 0, gone: atGet(AT_SHARE_GONE, {}), at: Date.now() }); }catch(e){}
+}, 1200); }
+(function(){
+  const h0 = peHistSave; peHistSave = function(){ h0.apply(this, arguments); if(atShareBusy) return;
+    if(atShareMonths){ const now = new Set(peHistory.map(h => h.month)), gone = atGet(AT_SHARE_GONE, {}); let g = false; atShareMonths.forEach(m => { if(!now.has(m)){ gone[m] = Date.now(); g = true; } }); if(g) atSet(AT_SHARE_GONE, gone); atShareMonths = now; }
+    atSharePush(); };
+  const i0 = peIssueSave; peIssueSave = function(){ i0.apply(this, arguments); if(atShareBusy) return; atSet(AT_SHARE_ISSUE_AT, Date.now()); atSharePush(); };
+})();
 function atSchedule(){ clearTimeout(AT.timer); AT.timer = setTimeout(atSync, 1500); }
 
 /* 처음 연결: 이름(같은 이름은 유치부/초등/중등)으로 짝짓고, 한쪽에만 있는 원생은 고르게 함 */
