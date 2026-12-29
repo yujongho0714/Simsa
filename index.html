@@ -4945,25 +4945,27 @@ async function atExamLog(){
   if(atExamBusy || !AT.ready || !AT.user || !Array.isArray(peHistory) || !peHistory.length) return;
   atExamBusy = true;
   try{
-    const sidOf = new Map(); (peRoster || []).forEach(r => { if(r && r.sid) sidOf.set(String(r.name || '').trim(), r.sid); });
+    // 12/29 이름이 같은 아이는 학년까지 맞을 때만 (전에는 다른 아이에게 기록이 붙었어요)
+    const sidOf = { m: new Map(), n: {}, get(name, grade){ name = String(name || '').trim(); return this.n[name] > 1 ? this.m.get(name + '|' + (grade || '')) : this.m.get(name); } };
+    (peRoster || []).forEach(r => { if(!r || !r.sid) return; const n = String(r.name || '').trim(); sidOf.n[n] = (sidOf.n[n] || 0) + 1; sidOf.m.set(n, r.sid); sidOf.m.set(n + '|' + (r.grade || ''), r.sid); });
     const byId = new Map(AT.students.map(s => [s.id, s]));
     let n = 0;
     for(const h of peHistory){
       if(!h || !/^\d{4}-\d{2}$/.test(h.month || '')) continue;
-      const put = async (name, val) => {
-        const sid = sidOf.get(String(name || '').trim()); if(!sid) return;
+      const put = async (name, val, grade) => {
+        const sid = sidOf.get(name, grade); if(!sid) return;
         const s = byId.get(sid); if(!s) return;
         if((((s.exams || {})[h.month]) || {}).tkd) return;
         await AT.fs.setDoc(AT.fs.doc(AT.db, 'students', sid), { exams: { [h.month]: { tkd: val } } }, { merge: true }); n++;
       };
-      for(const c of (h.changes || [])) await put(c.name, { res: '합격', from: peBeltLabel(c.before), to: peBeltLabel(c.after), at: h.doneAt || Date.now(), src: c.kind === 'guk' ? '국기원 심사' : '심사관리', ...(c.kind === 'guk' && (h.gukDate || h.hofDate) ? { day: h.gukDate || h.hofDate } : {}) });
-      for(const a of (h.absent || [])) await put(a.name, { res: '미응심', from: peBeltLabel(a.belt), to: peBeltLabel(a.belt), at: h.doneAt || Date.now(), src: '심사관리' });
+      for(const c of (h.changes || [])) await put(c.name, { res: '합격', from: peBeltLabel(c.before), to: peBeltLabel(c.after), at: h.doneAt || Date.now(), src: c.kind === 'guk' ? '국기원 심사' : '심사관리', ...(c.kind === 'guk' && (h.gukDate || h.hofDate) ? { day: h.gukDate || h.hofDate } : {}) }, c.grade);
+      for(const a of (h.absent || [])) await put(a.name, { res: '미응심', from: peBeltLabel(a.belt), to: peBeltLabel(a.belt), at: h.doneAt || Date.now(), src: '심사관리' }, a.grade);
     }
     // 12/14 줄넘기(일반 · 주니어 로프마스터) 심사 기록도
     for(const h of (typeof rpHist !== 'undefined' && Array.isArray(rpHist) ? rpHist : [])){
       const mk = h.month || String(h.date || '').slice(0, 7); if(!/^\d{4}-\d{2}$/.test(mk)) continue;
       for(const c of (h.changes || [])){
-        const sid = sidOf.get(String(c.name || '').trim()); if(!sid) continue;
+        const sid = sidOf.get(c.name, c.grade); if(!sid) continue;
         const st = byId.get(sid); if(!st || (((st.exams || {})[mk]) || {}).jump) continue;
         await AT.fs.setDoc(AT.fs.doc(AT.db, 'students', sid), { exams: { [mk]: { jump: { res: '합격', from: c.before || '', to: c.after || '', at: h.doneAt || Date.now(), src: h.kind === 'gate' ? '통합관리 주니어 심사' : '통합관리 줄넘기', day: h.date || '' } } } }, { merge: true }); n++;
       }
