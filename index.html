@@ -1770,6 +1770,10 @@ const BELTS_COLOR = ["흰띠","흰노띠","노랑띠","노초띠","초록띠","�
 =================================================================== */
 // 올인원 바로가기: 주소 끝 #exam · #promo · #guk · #student · #belt · #geup → 그 탭으로
 function tabFromHash(){
+  if(location.hash === '#cert'){ // 무비 앱 '급수증 만들기' → 출결 기록을 받은 뒤 바로 창 열기
+    let n = 0; const go = () => { if(location.hash !== '#cert') return; if(AT.ready || n++ > 30){ if(!AT.ready) showToast('출결 앱에 연결돼 있지 않아서 무비 앱 합격 기록을 못 불러왔어요. 왼쪽 아래 동그란 버튼에서 출결에 로그인해 주세요.'); if(AT.ready || rpcDatesOf(rpHist).length) rpcOpen(true); return; } setTimeout(go, 500); };
+    switchTab('promo'); go(); return;
+  }
   const t = (location.hash || '').slice(1); if(!t || !document.getElementById('panel-' + t)) return;
   switchTab(t);
   try{ ({ guk: () => gkRender(), belt: () => bcRender(), student: () => stRender() })[t]?.(); }catch(e){}
@@ -3147,8 +3151,10 @@ function peApplyPromotions(month, items){
 function peCompleteExam(){
   const month = document.getElementById('pr-examMonth').value || '';
   if(!month){ showToast('승급심사 월을 먼저 선택해주세요.'); return; }
-  const passers = peRoster.filter(r => r.pass && !isGateStep(r.current));
-  if(!passers.length){ showToast('합격 체크한 친구가 없어요.'); return; }
+  const mvDone = atExamDone(month, 'tkd').filter(x => x.src !== '심사관리'), inMv = r => mvDone.some(x => r.sid ? x.sid === r.sid : (x.name === String(r.name).trim() && x.grade === (r.grade || '')));
+  const already = peRoster.filter(r => r.pass && inMv(r)), passers = peRoster.filter(r => r.pass && !isGateStep(r.current) && !inMv(r));
+  if(already.length) alert(`무비 앱으로 찍어서 이미 띠가 오른 ${already.length}명은 빼고 처리해요: ${already.map(r => r.name).join(', ')}`);
+  if(!passers.length){ showToast(already.length ? '합격 체크한 친구는 이미 다 올라갔어요.' : '합격 체크한 친구가 없어요.'); return; }
   const badPass = passers.filter(r => r.current.type === 'invalid');
   if(badPass.length){
     alert(`합격 체크한 친구 중 띠를 알 수 없는 친구가 있어요: ${badPass.map(r => r.name).join(', ')}\n띠를 먼저 입력해주세요.`);
@@ -3770,13 +3776,13 @@ function peGetIssueItems(month){
   }
   /* 12/14 무비앱 영상 심사 · 명단 합격 처리로 올라간 아이도 띠 지급 목록에 (출결 원생 정보의 달별 심사 기록) */
   try{
-    const have = new Set(src.map(x => String(x.name).trim()));
+    const have = new Set(src.map(x => String(x.name).trim() + (x.grade ? '|' + x.grade : '')));   // 12/29 이름이 같은 아이는 학년으로 구분
     (AT.students || []).forEach(st => {
       const rec = ((st.exams || {})[month] || {}).tkd; if(!rec || rec.res !== '합격' || rec.src === '심사관리') return;
-      const nm = String(st.name || '').trim(); if(!nm || have.has(nm)) return;
+      const nm = String(st.name || '').trim(); const gr = atToPe(st) || ''; if(!nm || have.has(nm) || have.has(nm + '|' + gr)) return;
       const b = peParseBeltString(rec.from), a = peParseBeltString(rec.to);
       if(b.type === 'invalid' || a.type === 'invalid') return;
-      have.add(nm); src.push({ name: nm, grade: '', before: b, after: a });
+      have.add(nm + '|' + gr); src.push({ name: nm, grade: gr, before: b, after: a });
     });
   }catch(e){ console.warn('exam rec belt', e); }
   const out = [];
@@ -5298,22 +5304,37 @@ async function rpcJSZip(){
   await new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js'; sc.onload = res; sc.onerror = rej; document.head.appendChild(sc); });
   return window.JSZip;
 }
-function rpcOpen(){
-  const dates = rpcDatesOf(rpHist);
-  if(!dates.length){ showToast('아직 줄넘기 심사 기록이 없어요. 심사 완료 처리를 먼저 해 주세요.'); return; }
+/* 12/29 무비앱에서 찍어 급이 올라간 아이 (출결 원생 정보의 심사 달별 기록) → 심사 달마다 한 묶음.
+   여러 날 나눠 찍어도 한 번에 나와요. 통합관리에서 처리한 기록은 날짜별로 따로 있으니 빼요 */
+function rpcMovieRounds(){
+  const out = {};
+  (AT.students || []).forEach(s => { if(s.demo) return; Object.entries(s.exams || {}).forEach(([m, o]) => {
+    const r = o && o.jump; if(!/^\d{4}-\d{2}$/.test(m) || !r || r.res !== '합격' || !r.to || r.from === r.to || /^통합관리/.test(r.src || '')) return;
+    const g = out[m] = out[m] || { last: 0, people: [] };
+    g.last = Math.max(g.last, +r.at || 0); g.people.push({ name: String(s.name || '').trim(), after: String(r.to), grade: atToPe(s) || '' }); }); });
+  return out;
+}
+const rpcYmd = t => { const d = new Date(t || Date.now()); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+function rpcOpen(first){
+  const mv = rpcMovieRounds(), mk = Object.keys(mv).sort().reverse(), hd = rpcDatesOf(rpHist), dates = mk.map(m => 'm:' + m).concat(hd);
+  if(!dates.length){ showToast('아직 줄넘기 심사 기록이 없어요. 무비 앱으로 찍거나 심사 완료 처리를 먼저 해 주세요.'); return; }
   const want = (document.getElementById('rp-date') || {}).value;
-  const date = dates.includes(want) ? want : dates[0];
+  const date = !first && hd.includes(want) ? want : (hd[0] && mk.length && !first && rpcYmd(mv[mk[0]].last) < hd[0]) ? hd[0] : dates[0];
   rpcState = { date, people: [] };
   peOpenModal('📄 줄넘기 급수증 일괄 만들기',
-    `<div class="sub" style="margin-bottom:8px;">심사 날짜를 고르면 그날 <b>합격한 원생 전원</b>이 <b>높은 급 → 낮은 급</b> 순서로 나와요. 한 명씩 체크를 꺼서 뺄 수 있고, 페이지마다 1명씩 한 파일로 만들어요.</div>
-     <div class="field"><label>심사 날짜 (급수증에 들어가요)</label><select id="rpc-date" onchange="rpcPick(this.value)">${dates.map(d => `<option value="${d}" ${d === date ? 'selected' : ''}>${d}</option>`).join('')}</select></div>
+    `<div class="sub" style="margin-bottom:8px;">심사를 고르면 <b>합격한 원생 전원</b>이 <b>높은 급 → 낮은 급</b> 순서로 나와요. 한 명씩 체크를 꺼서 뺄 수 있고, 페이지마다 1명씩 한 파일로 만들어요.</div>
+     <div class="field"><label>심사</label><select id="rpc-date" onchange="rpcPick(this.value)">${dates.map(d => `<option value="${d}" ${d === date ? 'selected' : ''}>${d.startsWith('m:') ? `${escapeHtml(peMonthLabel(d.slice(2)))} 심사 (무비 앱) ${mv[d.slice(2)].people.length}명` : d}</option>`).join('')}</select></div>
+     <div class="field"><label>급수증에 들어갈 날짜</label><input type="date" id="rpc-day" onchange="if(rpcState && this.value) rpcState.date = this.value"></div>
      <div class="toolbar" style="margin:8px 0;"><button class="btn small ghost" onclick="rpcAll(true)">전체 선택</button><button class="btn small ghost" onclick="rpcAll(false)">전체 해제</button><span id="rpc-count" style="align-self:center;font-size:13px;color:var(--sub);"></span></div>
      <div id="rpc-list"></div>`,
     `<button class="btn ok" onclick="rpcSaveHwpx()">📄 HWPX 저장 (한글)</button><button class="btn" onclick="rpcPrint()">🖨 인쇄</button><button class="btn ghost" onclick="rpcSaveHtml()">인쇄용 HTML 저장</button><button class="btn ghost" onclick="peCloseModal()">닫기</button>`);
   rpcPick(date);
 }
 function rpcPick(date){
-  rpcState = { date, people: rpcPeopleOn(rpHist, date).map(p => Object.assign({ on: true }, p)) };
+  const g = date.startsWith('m:') ? rpcMovieRounds()[date.slice(2)] : null;
+  const ppl = g ? rpcSortPeople(g.people) : rpcPeopleOn(rpHist, date);
+  rpcState = { date: g ? rpcYmd(g.last) : date, people: ppl.map(p => Object.assign({ on: true }, p)) };
+  const di = document.getElementById('rpc-day'); if(di) di.value = rpcState.date;
   rpcDraw();
 }
 function rpcDraw(){
@@ -5414,7 +5435,7 @@ function bkRopeList(){
     if(g) ns.forEach(n => out.push({ n, g })); });
   return out;
 }
-const BK_DEFAULT_MONTH = '2026-11';   // 이번 전체 승급은 11월 심사 회차
+const BK_DEFAULT_MONTH = '';   // 12/29 11월 고정을 풀고 '이번 승급심사 월'을 따라가요
 let bkState = null;
 function bkKey(r){ return String(r.name || '').trim() + '|' + String(r.grade || ''); }
 function bkBeltDone(month){ const s = new Set(); peHistory.filter(h => h.month === month).forEach(h => (h.changes || []).forEach(c => s.add(String(c.name || '').trim() + '|' + String(c.grade || '')) )); return s; }
@@ -5426,9 +5447,14 @@ function bkFindRec(changes, r){
   return changes.find(c => String(c.name || '').trim() === nm && String(c.grade || '') === gr && gr)
       || changes.find(c => String(c.name || '').trim() === nm && !c.grade) || null;
 }
+/* 12/29 무비앱에서 찍어 이미 오른 아이도 '이번 회차 이미 승급'으로 → 전체 승급 · 심사 완료에서 두 번 안 올라가게 */
+function atExamDone(month, kind){
+  return (AT.students || []).map(s => { const r = ((s.exams || {})[month] || {})[kind]; return r && r.res === '합격' && r.to ? { sid: s.id, name: String(s.name || '').trim(), grade: atToPe(s) || '', before: kind === 'tkd' ? peParseBeltString(r.from) : String(r.from || ''), after: kind === 'tkd' ? peParseBeltString(r.to) : String(r.to), src: r.src || '' } : null; }).filter(Boolean);
+}
 function bkBuild(month){
-  const bCh = [].concat(...peHistory.filter(h => h.month === month).map(h => h.changes || []));
-  const rCh = [].concat(...rpHist.filter(h => h.month === month || (h.date && h.date.slice(0, 7) === month)).map(h => h.changes || []));
+  const bCh = [].concat(...peHistory.filter(h => h.month === month).map(h => h.changes || []), atExamDone(month, 'tkd'));
+  const rCh = [].concat(...rpHist.filter(h => h.month === month || (h.date && h.date.slice(0, 7) === month)).map(h => h.changes || []), atExamDone(month, 'jump'));
+  const atNo = (r, k) => { const x = (AT.students || []).find(s => r.sid ? s.id === r.sid : (String(s.name || '').trim() === String(r.name || '').trim() && (atToPe(s) || '') === (r.grade || ''))), e = x && ((x.exams || {})[month] || {})[k]; return !!e && e.res === '취소'; };   // 무비앱에서 합격 취소한 아이
   const belt = [], rope = [], skip = [], guk = [], jr = [];   // 12/14 guk: 국기원 대상 · jr: 줄넘기 주니어(로프마스터) 대상 → 심사일자 넣으면 같이 합격 처리
   // 12/7 명단 → 원생 짝짓기 (같은 이름이 여럿이면 지금 급이 같은 원생 → 남은 원생)
   const LO = new Map(); const used = new Set();
@@ -5443,6 +5469,7 @@ function bkBuild(month){
     // 띠
     const bc = bkFindRec(bCh, r), bAfter = bc ? peNormBelt(bc.after) : null, bBefore = bc ? peNormBelt(bc.before) : null;
     if(!r.current || r.current.type === 'invalid') skip.push({ r, why: '띠 미입력' });
+    else if(!bc && atNo(r, 'tkd')) skip.push({ r, why: '무비 앱에서 합격 취소함' });
     else if(bc && bAfter && peSameBelt(r.current, bAfter)) skip.push({ r, why: `이번 회차 이미 승급 (${peFormatBelt(bAfter)})` });
     else if(bc && bAfter && bBefore && peSameBelt(r.current, bBefore))
       belt.push({ idx, r, on: true, from: r.current, to: bAfter, redo: true });   // 기록은 있는데 띠가 원래대로 돌아가 있음 → 다시 올림
@@ -5458,7 +5485,8 @@ function bkBuild(month){
       if(r.rope === nx){ skip.push({ r, why: `12/7 명단 ${g} → 이미 ${nx}` }); return; }
       rope.push({ idx, r, on: true, from: r.rope || '', base: g, to: nx, list: true }); return;
     }
-    if(rc && r.rope === rc.after) skip.push({ r, why: `이번 회차 줄넘기 이미 승급 (${rc.after})` });
+    if(!rc && atNo(r, 'jump')) skip.push({ r, why: '줄넘기 · 무비 앱에서 합격 취소함' });
+    else if(rc && r.rope === rc.after) skip.push({ r, why: `이번 회차 줄넘기 이미 승급 (${rc.after})` });
     else if(RP_GATE.includes(r.rope) && rpNext(r.rope)) jr.push({ idx, r, on: false, from: r.rope, to: rpNext(r.rope) });
     else if(rc && r.rope === rc.before && rc.after) rope.push({ idx, r, on: true, from: r.rope, to: rc.after, redo: true });
     else if(RP_ORDER.includes(r.rope) && !RP_GATE.includes(r.rope) && r.rope !== RP_TOP && rpNext(r.rope)){
