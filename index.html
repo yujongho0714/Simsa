@@ -4702,11 +4702,12 @@ const atNormBelt = b => { const p = peParseBeltString(b); return p.type === 'inv
 const atCat = (g) => g === '유치부' ? 0 : /학년$/.test(g) ? 1 : g === '중학생' ? 2 : -1;
 
 async function atConnect(cfg, email, pw){
-  const [{ initializeApp, getApps }, au, fs] = await Promise.all([import(AT_SDK + 'firebase-app.js'), import(AT_SDK + 'firebase-auth.js'), import(AT_SDK + 'firebase-firestore.js')]);
-  const app = getApps().find(a => a.name === 'attend') || initializeApp(cfg, 'attend');
+  const [ap, au, fs] = await Promise.all([import(AT_SDK + 'firebase-app.js'), import(AT_SDK + 'firebase-auth.js'), import(AT_SDK + 'firebase-firestore.js')]);
+  const app = ap.getApps().find(a => a.name === 'attend') || ap.initializeApp(cfg, 'attend');
   const auth = au.getAuth(app);
   AT.fs = fs; AT.db = fs.getFirestore(app);
   if(email && pw) await au.signInWithEmailAndPassword(auth, email, pw);
+  else try{ await (await import('https://yujongho0714.github.io/allinone/jd-one.js')).share(ap, au, auth); }catch(e){}   // 12/31 출석체크 등 다른 도장 앱에서 로그인했으면 이어받기
   return new Promise(res => au.onAuthStateChanged(auth, u => {
     AT.user = u;
     if(u){ atListen(); atShareListen(); atStatus('✔ 출결 앱과 연결됨 (' + (u.email || '') + ')'); } else atStatus('출결 앱 계정으로 로그인해 주세요');
