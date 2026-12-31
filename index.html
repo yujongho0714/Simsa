@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
-<script src="https://yujongho0714.github.io/cloud/jd-cloud.js" data-app="manage" data-keys="promotion_exam_v1,tkd_" data-skip="tkd_auto_backup,tkd_last_backup,tkd_last_save"></script>
+<script src="https://yujongho0714.github.io/cloud/jd-cloud.js" data-app="manage" data-quiet="1" data-keys="promotion_exam_v1,tkd_" data-skip="tkd_auto_backup,tkd_last_backup,tkd_last_save"></script>
 <meta charset="UTF-8">
 <!--
   © 2026 유종호 (용인대 정도 태권도 2관). All rights reserved.
@@ -407,6 +407,18 @@
   <h1>🥋 태권도장 통합 관리</h1>
   <div class="sub">승급심사 · 원생설정(시범단) · 띠 체크 · 국기원 급수 계산을 한 곳에서. 각 도구는 엑셀로도 내보낼 수 있고, 아래 버튼으로 전체 데이터를 통째로 백업(JSON)하거나 불러올 수 있어요.</div>
 
+  <form id="one-login" class="card" style="display:none;border-color:var(--accent);padding:18px;margin:12px 0" onsubmit="event.preventDefault();oneLogin()">
+    <b style="font-size:19px;display:block">로그인이 풀려 있어요</b>
+    <div class="sub" style="margin:4px 0 12px;font-size:14px" id="ol-why"></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <input type="email" id="ol-email" name="email" autocomplete="username" value="schp2118@gmail.com" style="flex:2;min-width:200px;font-size:16px;min-height:50px;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:var(--panel-soft,#20222e);color:var(--ink)">
+      <input type="password" id="ol-pw" name="password" autocomplete="current-password" placeholder="비밀번호" style="flex:2;min-width:160px;font-size:16px;min-height:50px;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:var(--panel-soft,#20222e);color:var(--ink)">
+      <button class="btn" type="submit" id="ol-go" style="flex:1;min-width:110px;min-height:48px;font-size:16px">로그인</button>
+    </div>
+    <div id="ol-msg" style="margin-top:8px;font-size:14px;color:var(--accent)"></div>
+  </form>
+  <div id="exam-sum" class="card" style="display:none;margin:12px 0;padding:16px"></div>
+
   <div id="save-banner"></div>
 
   <div class="global-bar">
@@ -422,13 +434,11 @@
       <b>🥋 출결 앱과 띠 맞추기</b>
       <span id="bs-status" style="font-size:12.5px;color:var(--sub);flex:1;min-width:160px;"></span>
       <button class="btn ghost small" onclick="bsToggle()">설정</button>
-      <button class="btn small" onclick="bsPush(true)">지금 보내기</button>
-    </div>
+          </div>
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px;border-top:1px dashed var(--line,#ddd);padding-top:8px">
       <b>🔗 출결 앱 원생 명단 연동</b>
       <span id="at-status" style="font-size:12.5px;color:var(--sub);flex:1;min-width:160px;"></span>
       <button class="btn ghost small" onclick="atToggle()">연결하기</button>
-      <button class="btn ghost small" onclick="atForcePe()">통합관리 띠로 출결 맞추기</button>
       <button class="btn small" onclick="atSchedule()">지금 맞추기</button>
     </div>
     <div id="at-set" style="display:none;margin-top:8px;">
@@ -445,6 +455,8 @@
       <div style="display:flex;gap:6px;flex-wrap:wrap;">
         <input type="password" id="bs-pass" placeholder="연동 비밀번호" style="flex:1;min-width:160px;">
         <button class="btn small" onclick="bsSavePass()">저장하고 보내기</button>
+        <button class="btn ghost small" onclick="bsPush(true)">띠 다시 보내기</button>
+        <button class="btn ghost small" onclick="atForcePe()">통합관리 띠로 출결 덮어쓰기</button>
       </div>
     </div>
   </div>
@@ -4698,6 +4710,7 @@ async function atConnect(cfg, email, pw){
   return new Promise(res => au.onAuthStateChanged(auth, u => {
     AT.user = u;
     if(u){ atListen(); atShareListen(); atStatus('✔ 출결 앱과 연결됨 (' + (u.email || '') + ')'); } else atStatus('출결 앱 계정으로 로그인해 주세요');
+    AT.olSeen = true; try{ olPaint(); }catch(e){}
     res(!!u);
   }));
 }
@@ -4708,6 +4721,7 @@ function atListen(){
   atUnsub = onSnapshot(collection(AT.db, 'students'), snap => {
     AT.students = snap.docs.map(d => ({ id: d.id, ...d.data() }));
     AT.ready = true;
+    try{ esRender(); }catch(e){}
     try{ if(typeof bcRender === 'function' && document.getElementById('bc-list')) bcRender(); }catch(e){}   // 12/14 무비앱 합격도 띠 체크에 바로
     if(!atGet(AT_LINKED_KEY, false)) atFirstLink(); else atSchedule();
   }, e => atStatus('⚠ 출결 데이터를 못 읽었어요: ' + (e.code || e.message)));
@@ -4783,8 +4797,8 @@ function atFirstLink(){
     <p style="font-size:13px;color:#555;margin:0 0 10px">이름이 같은 원생 ${pairs.length}명은 서로 연결했어요. 앞으로 이름·학년·띠를 어디서 고쳐도 맞춰져요. 한쪽에만 있는 원생은 체크한 사람만 다른 쪽에 추가해요.</p>
     <b>통합관리에만 있는 원생 ${peOnly.length}명 → 출결 앱에 추가</b><div style="margin:4px 0 12px;max-height:150px;overflow:auto">${li(peOnly, r => `${escapeHtml(r.name)} <small style="opacity:.6">${escapeHtml(r.grade || '')} ${escapeHtml(peFormatBelt(r.current))}</small>`, 'pe')}</div>
     <b>출결 앱에만 있는 원생 ${fsOnly.length}명 → 통합관리에 추가</b><div style="margin:4px 0 12px;max-height:150px;overflow:auto">${li(fsOnly, s => `${escapeHtml(s.name || '')} <small style="opacity:.6">${escapeHtml(atToPe(s))} ${escapeHtml(atNormBelt(s.belt))}</small>`, 'fs')}</div>
-    ${diff.length ? `<b>띠가 서로 다른 원생 ${diff.length}명</b> <small style="opacity:.7">(출결에서 📌직접 고친 띠는 출결 것, 나머지는 통합관리 것으로 맞춰요)</small>
-      <div style="margin:4px 0 12px;max-height:150px;overflow:auto;font-size:13px">${diff.map(([r, s]) => `${escapeHtml(r.name)}: 통합관리 ${escapeHtml(peFormatBelt(r.current))} / 출결 ${escapeHtml(atNormBelt(s.belt))}${s.beltManual ? ' 📌 → <b>출결 것</b>' : ' → <b>통합관리 것</b>'}`).join('<br>')}</div>` : ''}
+    ${diff.length ? `<b>띠가 서로 다른 원생 ${diff.length}명</b> <small style="opacity:.7">(더 나중에 바뀐 띠로 맞춰요)</small>
+      <div style="margin:4px 0 12px;max-height:150px;overflow:auto;font-size:13px">${diff.map(([r, s]) => `${escapeHtml(r.name)}: 통합관리 ${escapeHtml(peFormatBelt(r.current))} / 출결 ${escapeHtml(atNormBelt(s.belt))}${s.beltManual || !((r.beltAt || 0) > (s.beltAt || 0)) ? ' → <b>출결 것</b>' : ' → <b>통합관리 것</b>'}`).join('<br>')}</div>` : ''}
     <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn ghost small" id="at-later">나중에</button><button class="btn small" id="at-ok">합치기</button></div></div>`;
   document.body.appendChild(box);
   box.querySelector('#at-later').onclick = () => box.remove();
@@ -4797,8 +4811,8 @@ function atFirstLink(){
     pairs.forEach(([r, s]) => {
       r.sid = s.id;
       const pb = r.current && r.current.type !== 'invalid' ? peFormatBelt(r.current) : '', fb = atNormBelt(s.belt);
-      // 띠: 출결에서 📌직접 고쳤거나 통합관리에 띠가 없으면 출결 것, 그 밖에는 통합관리 것 / 이름·학년: 출결 것
-      if(fb && (!pb || (pb !== fb && s.beltManual))) r.current = peParseBeltString(fb);
+      // 띠: 더 나중에 바뀐 쪽 (모르면 출결 것) / 이름·학년: 출결 것
+      if(fb && (!pb || (pb !== fb && (s.beltManual || !((r.beltAt || 0) > (s.beltAt || 0)))))){ r.current = peParseBeltString(fb); r.beltAt = s.beltAt || Date.now(); }
       if(!r.rope && s.jumpGrade) r.rope = String(s.jumpGrade).trim();
       r.sync = { name: String(r.name || '').trim(), grade: r.grade || '', belt: fb || pb, rope: String(s.jumpGrade || '').trim() };
     });
@@ -4906,7 +4920,7 @@ async function atSync(){
         const peChanged = rb !== (base.belt || ''), fsChanged = sb !== (base.belt || '');
         if(AT.force){ if(rb){ AT.forced.push({ id: s.id, name: sn, was: sb, now: rb }); upd.belt = rb; upd.beltManual = false; upd.beltAt = now; r.beltAt = now; } }
         else {
-        const fsWins = !!sb && fsChanged && (!rb || (s.beltAt || 0) > (r.beltAt || 0) || (!peChanged && !r.beltAt));   // 빈 띠는 이기지 않음 · 출결 띠가 더 나중에 바뀐 것일 때만 출결 것
+        const fsWins = !!sb && fsChanged && (!rb || !peChanged || (s.beltAt || 0) > (r.beltAt || 0));   // 12/31 이 기기에서 안 건드린 띠는 늘 출결 것 (오래된 기기의 옛 띠가 올라가지 않게)   // 빈 띠는 이기지 않음 · 출결 띠가 더 나중에 바뀐 것일 때만 출결 것
         if(fsWins){ if(sb){ r.current = peParseBeltString(sb); r.beltAt = s.beltAt || now; pulled++; } }
         else if(rb){ upd.belt = rb; upd.beltManual = false; upd.beltAt = now; r.beltAt = now; }
         }
@@ -5028,10 +5042,34 @@ async function atLogin(){
 // · 연결 코드는 통합관리 것(클라우드로 따라옴) → 없으면 다른 도장 앱(jd-roster · PC 출결)에 넣은 코드도 씀
 // · 클라우드 내용이 나중에 들어와도(새 기기) 코드가 생기면 그때 저절로 연결
 // · 출결 로그인은 같은 주소(yujongho0714.github.io)의 도장 앱끼리 같이 써요 → 한 앱에서 schp2118로 한 번 로그인하면 다 연결돼요
+/* 도장 서버는 하나뿐이라 연결 코드 없이도 되게 (jd-roster.js 에 있는 것과 같은 공개 값 · 로그인해야만 읽혀요) */
+const AT_HOME = { projectId:'jungdo-attend-c2f06', apiKey:'AIzaSyAGSpegv6NbN1oG2zWJw7a-44LhmjMnMFw', authDomain:'jungdo-attend-c2f06.firebaseapp.com', storageBucket:'jungdo-attend-c2f06.firebasestorage.app' };
+/* 12/31 로그인은 하나만: 출결 계정으로 로그인하면 무비 앱 심사 기록 · 띠 · 급이 저절로 들어와요. 안 됐을 때는 옛날 띠를 보내는 단추를 숨겨요 */
+function olPaint(){ const el = document.getElementById('one-login'); if(!el) return; const on = !!AT.user; el.style.display = on || !AT.olSeen ? 'none' : 'block'; const card = document.getElementById('bs-card'); if(card) card.style.display = on ? '' : 'none';
+  if(!on){ let t = 0; try{ t = +localStorage.getItem('tkd_last_save') || 0; }catch(e){} document.getElementById('ol-why').textContent = (t ? `지금 보이는 띠와 명단은 ${new Date(t).getMonth()+1}월 ${new Date(t).getDate()}일 것이에요. ` : '') + '무비 앱과 같은 출결 계정으로 한 번만 로그인하면, 그 뒤로는 저절로 새 것으로 바뀌어요.'; } esRender(); }
+async function oneLogin(){ const m = document.getElementById('ol-msg'), b = document.getElementById('ol-go'), pw = document.getElementById('ol-pw'); if(!pw.value){ m.textContent = '비밀번호를 적어 주세요'; return; } b.disabled = true; m.textContent = '로그인하는 중이에요';
+  try{ await atConnect(atCfgAny(), document.getElementById('ol-email').value.trim(), pw.value); pw.value = ''; m.textContent = ''; showToast('로그인했어요. 새 띠와 명단을 받고 있어요'); }
+  catch(e){ const c = String(e.code || e.message || ''); m.textContent = /invalid|wrong|not-found/.test(c) ? '이메일이나 비밀번호가 달라요' : /too-many/.test(c) ? '여러 번 틀려서 잠깐 막혔어요. 몇 분 뒤에 다시 해 주세요' : /network/.test(c) ? '인터넷이 끊겼어요. 다시 눌러 주세요' : '로그인하지 못했어요: ' + c; }
+  b.disabled = false; olPaint(); }
+/* 이번 심사 정리: 무슨 띠가 몇 개, 누구 것인지 */
+function esMonth(){ const now = atMonth(), ms = new Set(); (AT.students || []).forEach(s => Object.keys(s.exams || {}).forEach(m => { if(m <= now && (s.exams[m] || {}).tkd) ms.add(m); })); return ms.has(now) ? now : [...ms].sort().pop() || now; }
+function esRender(){ const el = document.getElementById('exam-sum'); if(!el) return; if(!AT.user || !AT.ready){ el.style.display = 'none'; return; }
+  const m = esMonth(), L = peGetIssueItems(m), left = L.filter(x => !peBeltIssue[peIssueKey(x.name, m)]), act = AT.students.filter(s => (s.status || 'ACTIVE') !== 'LEFT' && !s.demo && s.staff !== true && !/^(관장|부관장|사범|코치)$/.test(String(s.grade || '').trim())), ex = s => ((s.exams || {})[m]) || {};
+  const seen = act.filter(s => ex(s).tkd && ex(s).tkd.res !== '미응심'), poom = seen.filter(s => ex(s).tkd.res === '합격' && /^\d+품/.test(ex(s).tkd.from || '')), no = act.filter(s => !ex(s).tkd || ex(s).tkd.res === '미응심'), rope = act.filter(s => ex(s).jump && ex(s).jump.res === '합격');
+  const nm = s => escapeHtml(String(s.name).trim()), det = (t, l) => l.length ? `<details style="margin-top:8px;border-top:1px solid var(--line);padding-top:8px"><summary style="cursor:pointer;font-weight:700;min-height:36px;display:flex;align-items:center">${t} ${l.length}명<span style="margin-left:auto;color:var(--sub);font-weight:400;font-size:13.5px">이름 보기</span></summary><div style="font-size:14.5px;line-height:1.8;padding:2px 0 4px">${l.join(', ')}</div></details>` : '';
+  const G = PE_ISSUE_ORDER.map(g => [g, L.filter(x => x.nextBelt === g)]).filter(x => x[1].length);
+  el.style.display = 'block'; const op = [...el.querySelectorAll('details')].map(d => d.open);
+  el.innerHTML = `<div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap"><b style="font-size:19px">${escapeHtml(peMonthLabel(m))} 심사 정리</b><span style="color:var(--sub);font-size:14px">본 아이 ${seen.length}명</span></div>
+    <div style="margin:12px 0 4px;font-weight:700">${L.length ? left.length ? `나눠 줄 띠 ${left.length}개${left.length < L.length ? ` (${L.length - left.length}개는 줬어요)` : ''}` : '띠는 다 나눠 줬어요' : '새로 줄 띠가 없어요'}</div>
+    ${G.map(([g, l]) => { const c = beltCategoryCss(g), n = l.filter(x => !peBeltIssue[peIssueKey(x.name, m)]).length; return `<div style="display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px solid var(--line)"><span style="flex:none;min-width:74px;text-align:center;background:${c.bg};color:${c.fg};border-radius:8px;padding:5px 10px;font-weight:800;font-size:14.5px">${escapeHtml(g)}</span><b style="flex:none;min-width:38px;padding-top:4px">${n}개</b><span style="font-size:14.5px;line-height:1.7;padding-top:2px">${l.map(x => { const d = peBeltIssue[peIssueKey(x.name, m)]; return `<span style="${d ? 'text-decoration:line-through;opacity:.5' : ''}">${escapeHtml(x.name)}</span>`; }).join(', ')}</span></div>`; }).join('')}
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">${L.length ? `<button class="btn small" onclick="switchTab('belt');bcSetMonth('${m}')">나눠 준 띠 체크하기</button>` : ''}${rope.length ? `<button class="btn ghost small" onclick="rpcOpen()">급수증 ${rope.length}장 만들기</button>` : ''}</div>
+    ${det('품 급이 오른 아이', poom.map(s => `${nm(s)} ${escapeHtml(ex(s).tkd.to)}`))}${det('줄넘기 급이 오른 아이', rope.map(s => `${nm(s)} ${escapeHtml(ex(s).jump.to)}`))}${det('아직 심사 기록이 없는 아이', no.map(nm))}`;
+  [...el.querySelectorAll('details')].forEach((d, i) => { d.open = !!op[i]; }); }
+(function(){ const r0 = bcRender; bcRender = function(){ r0.apply(this, arguments); try{ esRender(); }catch(e){ console.warn('심사 정리', e); } }; setTimeout(() => { if(!AT.olSeen){ AT.olSeen = true; olPaint(); } }, 9000); })();
 function atCfgAny(){
-  const c = atGet(AT_CFG_KEY, null); if(c && c.apiKey && c.projectId) return c;
-  for(const k of ['jdr_cfg', 'jdpc_cfg']){ const x = atGet(k, null); if(x && x.apiKey && x.projectId){ atSet(AT_CFG_KEY, x); return x; } }
-  return null;
+  const c = atGet(AT_CFG_KEY, null); if(c && c.apiKey && c.projectId === AT_HOME.projectId) return c;
+  for(const k of ['jdr_cfg', 'jdpc_cfg']){ const x = atGet(k, null); if(x && x.apiKey && x.projectId === AT_HOME.projectId){ atSet(AT_CFG_KEY, x); return x; } }
+  return AT_HOME;
 }
 (function atAutoStart(){
   let tries = 0, started = false;
